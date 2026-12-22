@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "foreign-toplevel/foreign.h"
 #include <assert.h>
+#include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include "common/mem.h"
 #include "foreign-toplevel/ext-foreign.h"
 #include "foreign-toplevel/wlr-foreign.h"
@@ -32,6 +33,13 @@ foreign_toplevel_set_parent(struct foreign_toplevel *toplevel, struct foreign_to
 	assert(toplevel);
 	wlr_foreign_toplevel_set_parent(&toplevel->wlr_toplevel,
 		parent ? &parent->wlr_toplevel : NULL);
+}
+
+const char *
+foreign_toplevel_identifier(struct foreign_toplevel *toplevel)
+{
+	return toplevel && toplevel->ext_toplevel.handle
+		? toplevel->ext_toplevel.handle->identifier : "";
 }
 
 void

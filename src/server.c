@@ -99,6 +99,7 @@ reload_config_and_theme(void)
 	desktop_cancel_pending_auto_raise();
 
 	scaled_buffer_invalidate_sharing();
+	const uint32_t previous_interfaces = rc.allowed_interfaces;
 	rcxml_finish();
 	nag_reset();
 	rcxml_read(rc.config_file);
@@ -113,6 +114,9 @@ reload_config_and_theme(void)
 	struct view *view;
 	wl_list_for_each(view, &server.views, link) {
 		view_reload_ssd(view);
+		if (previous_interfaces != rc.allowed_interfaces) {
+			membership_update(view);
+		}
 	}
 
 	cycle_finish(/*switch_focus*/ false);
@@ -376,6 +380,12 @@ server_global_filter(const struct wl_client *client, const struct wl_global *glo
 	}
 
 	return true;
+}
+
+bool
+membership_can_list(struct wl_client *client)
+{
+	return server_global_filter(client, server.foreign_toplevel_list->global, NULL);
 }
 
 /*

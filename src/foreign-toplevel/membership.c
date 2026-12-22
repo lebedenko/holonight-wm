@@ -6,6 +6,7 @@
 #include "holonight-workspace-membership-v1-protocol.h"
 #include "labwc.h"
 #include "view.h"
+#include "foreign-toplevel/foreign.h"
 #include "workspaces.h"
 
 struct observation {
@@ -23,6 +24,12 @@ send_state(struct observation *obs)
 	struct view *view = obs->view;
 	holonight_workspace_observation_v1_send_assignment(obs->resource,
 		view->workspace->ext_workspace->id, view->visible_on_all_workspaces);
+	if (wl_resource_get_version(obs->resource) >= 2) {
+		const char *identifier = membership_can_list(wl_resource_get_client(obs->resource))
+			? foreign_toplevel_identifier(view->foreign_toplevel) : "";
+		holonight_workspace_observation_v1_send_capture_identifier(
+			obs->resource, identifier);
+	}
 	holonight_workspace_observation_v1_send_done(obs->resource);
 }
 
@@ -72,7 +79,7 @@ observe(struct wl_client *client, struct wl_resource *manager, uint32_t id,
 		struct wl_resource *target)
 {
 	struct wl_resource *resource = wl_resource_create(client,
-		&holonight_workspace_observation_v1_interface, 1, id);
+		&holonight_workspace_observation_v1_interface, wl_resource_get_version(manager), id);
 	if (!resource) {
 		wl_client_post_no_memory(client);
 		return;
@@ -126,7 +133,7 @@ membership_init(void)
 {
 	wl_list_init(&observations);
 	if (!wl_global_create(server.wl_display,
-			&holonight_workspace_membership_v1_interface, 1, NULL, bind_manager)) {
+			&holonight_workspace_membership_v1_interface, 2, NULL, bind_manager)) {
 		wlr_log(WLR_ERROR, "Cannot advertise workspace membership");
 	}
 }

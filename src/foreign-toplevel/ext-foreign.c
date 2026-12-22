@@ -5,6 +5,7 @@
 #include "common/macros.h"
 #include "labwc.h"
 #include "view.h"
+#include "foreign-toplevel/membership.h"
 
 /* ext signals */
 static void
@@ -21,6 +22,7 @@ handle_handle_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&ext_toplevel->on_view.new_title.link);
 
 	ext_toplevel->handle = NULL;
+	membership_update(ext_toplevel->view);
 }
 
 /* Compositor signals */

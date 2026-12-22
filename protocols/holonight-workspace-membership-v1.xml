@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <protocol name="holonight_workspace_membership_v1">
-  <interface name="holonight_workspace_membership_v1" version="1">
+  <interface name="holonight_workspace_membership_v1" version="2">
     <request name="destroy" type="destructor"/>
     <request name="observe">
       <description summary="observe one advertised window">
@@ -12,7 +12,7 @@
       <arg name="handle" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
     </request>
   </interface>
-  <interface name="holonight_workspace_observation_v1" version="1">
+  <interface name="holonight_workspace_observation_v1" version="2">
     <request name="destroy" type="destructor"/>
     <event name="assignment">
       <description summary="initial or changed assignment">
@@ -27,6 +27,13 @@
     </event>
     <event name="closed">
       <description summary="terminal event, client should destroy this observation"/>
+    </event>
+    <event name="capture_identifier" since="2">
+      <description summary="paired ext_foreign_toplevel_handle_v1 identifier">
+        Sent with each assignment before done. Empty clears the mapping
+        without affecting membership. This event grants no capture access.
+      </description>
+      <arg name="identifier" type="string"/>
     </event>
   </interface>
 </protocol>
