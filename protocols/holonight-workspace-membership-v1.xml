@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<protocol name="holonight_workspace_membership_v1">
+  <interface name="holonight_workspace_membership_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="observe">
+      <description summary="observe one advertised window">
+        Existing observations survive manager destruction. A stale handle
+        produces an immediately closed observation.
+      </description>
+      <arg name="id" type="new_id" interface="holonight_workspace_observation_v1"/>
+      <arg name="handle" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+    </request>
+  </interface>
+  <interface name="holonight_workspace_observation_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="assignment">
+      <description summary="initial or changed assignment">
+        The opaque ext-workspace ID is valid for the workspace lifetime.
+        Ignore it when pinned is 1 (visible on all workspaces).
+      </description>
+      <arg name="workspace" type="string"/>
+      <arg name="pinned" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="commit the pending assignment"/>
+    </event>
+    <event name="closed">
+      <description summary="terminal event, client should destroy this observation"/>
+    </event>
+  </interface>
+</protocol>

@@ -195,6 +195,8 @@ wlr_foreign_toplevel_init(struct wlr_foreign_toplevel *wlr_toplevel,
 		return;
 	}
 
+	wlr_toplevel->handle->data = view;
+
 	/* These states may be set before the initial map */
 	handle_new_app_id(&wlr_toplevel->on_view.new_app_id, NULL);
 	handle_new_title(&wlr_toplevel->on_view.new_title, NULL);

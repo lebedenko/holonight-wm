@@ -63,6 +63,7 @@
 #include "idle.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "foreign-toplevel/membership.h"
 #include "layers.h"
 #include "magnifier.h"
 #include "menu/menu.h"
@@ -334,6 +335,13 @@ server_global_filter(const struct wl_client *client, const struct wl_global *glo
 #endif
 
 	uint32_t iface_id = parse_privileged_interface(iface->name);
+	if (!strcmp(iface->name, "holonight_workspace_membership_v1")) {
+		iface_id = parse_privileged_interface("zwlr_foreign_toplevel_manager_v1")
+			| parse_privileged_interface("ext_workspace_manager_v1");
+		if ((rc.allowed_interfaces & iface_id) != iface_id) {
+			return false;
+		}
+	}
 	if (iface_id && !(iface_id & rc.allowed_interfaces)) {
 		return false;
 	}
@@ -791,6 +799,7 @@ server_init(void)
 
 	server.foreign_toplevel_manager =
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
+	membership_init();
 
 	server.foreign_toplevel_list =
 		wlr_ext_foreign_toplevel_list_v1_create(

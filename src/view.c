@@ -20,6 +20,7 @@
 #include "foreign-toplevel/foreign.h"
 #include "input/keyboard.h"
 #include "labwc.h"
+#include "foreign-toplevel/membership.h"
 #include "menu/menu.h"
 #include "output.h"
 #include "placement.h"
@@ -1580,6 +1581,7 @@ view_toggle_visible_on_all_workspaces(struct view *view)
 {
 	assert(view);
 	view->visible_on_all_workspaces = !view->visible_on_all_workspaces;
+	membership_update(view);
 	ssd_update_geometry(view->ssd);
 }
 
@@ -1590,6 +1592,7 @@ view_move_to_workspace(struct view *view, struct workspace *workspace)
 	assert(workspace);
 	if (view->workspace != workspace) {
 		view->workspace = workspace;
+		membership_update(view);
 		wlr_scene_node_reparent(&view->scene_tree->node,
 			workspace->view_trees[view->layer]);
 	}

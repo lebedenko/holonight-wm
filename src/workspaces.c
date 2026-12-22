@@ -6,6 +6,7 @@
 #include <pango/pangocairo.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <wlr/types/wlr_ext_workspace_v1.h>
@@ -240,8 +241,11 @@ add_workspace(const char *name)
 	wl_list_append(&server.workspaces.all, &workspace->link);
 	wlr_scene_node_set_enabled(&workspace->tree->node, false);
 
+	static unsigned long long serial;
+	char id[32];
+	snprintf(id, sizeof(id), "hn-%llu", ++serial);
 	workspace->ext_workspace = wlr_ext_workspace_handle_v1_create(
-		server.workspaces.ext_manager, /*id*/ NULL,
+		server.workspaces.ext_manager, id,
 		EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE);
 	workspace->ext_workspace->data = workspace;
 	wlr_ext_workspace_handle_v1_set_group(
