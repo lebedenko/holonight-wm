@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "input/cursor.h"
 #include <assert.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/config.h>
 #include <wlr/types/wlr_cursor.h>
@@ -1172,6 +1173,16 @@ bool
 cursor_process_button_press(struct seat *seat, uint32_t button, uint32_t time_msec)
 {
 	struct cursor_context ctx = get_cursor_context();
+
+	/* The overview covers only one output but holds keyboard focus across
+	 * the seat. Release it before normal view focus and button dispatch. */
+	struct wlr_layer_surface_v1 *overview = seat->focused_layer;
+	if (ctx.view && overview && server.input_mode == LAB_INPUT_STATE_PASSTHROUGH
+			&& !strcmp(overview->namespace, "workspace-overview")
+			&& overview->output && overview->output->data != output_nearest_to_cursor()) {
+		wlr_layer_surface_v1_destroy(overview);
+		ctx = get_cursor_context();
+	}
 
 	/* Used on next button release to check if it can close menu or select menu item */
 	press_msec = time_msec;

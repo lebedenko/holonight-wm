@@ -31,6 +31,7 @@
 #include "config/rcxml.h"
 #include "labwc.h"
 #include "foreign-toplevel/membership.h"
+#include "output-layout.h"
 #include "layers.h"
 #include "node.h"
 #include "output-state.h"
@@ -396,14 +397,16 @@ handle_output_request_state(struct wl_listener *listener, void *data)
 	}
 }
 
-static void do_output_layout_change(void);
-
 static void
 add_output_to_layout(struct output *output)
 {
 	struct wlr_output *wlr_output = output->wlr_output;
-	struct wlr_output_layout_output *layout_output =
-		wlr_output_layout_add_auto(server.output_layout, wlr_output);
+	struct wlr_box desktop = {0};
+	if (!wl_list_empty(&server.output_layout->outputs)) {
+		wlr_output_layout_get_box(server.output_layout, NULL, &desktop);
+	}
+	struct wlr_output_layout_output *layout_output = wlr_output_layout_add(
+		server.output_layout, wlr_output, desktop.x + desktop.width, desktop.y);
 	if (!layout_output) {
 		wlr_log(WLR_ERROR, "unable to add output to layout");
 		return;
@@ -544,7 +547,7 @@ configure_new_output(struct output *output)
 	output_state_setup_hdr(output, false);
 
 	/*
-	 * Wait until wlr_output_layout_add_auto() returns before
+	 * Wait until wlr_output_layout_add() returns before
 	 * calling do_output_layout_change(); this ensures that the
 	 * wlr_output_cursor is created for the new output.
 	 */
@@ -1063,10 +1066,11 @@ wlr_output_configuration_v1 *create_output_config(void)
 	return config;
 }
 
-static void
+void
 do_output_layout_change(void)
 {
 	if (!server.pending_output_layout_change) {
+		output_layout_sync();
 		struct wlr_output_configuration_v1 *config =
 			create_output_config();
 		if (config) {

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="holonight_output_layout_v1">
+  <interface name="holonight_output_layout_v1" version="2">
+    <description summary="position-only desktop output transactions">
+      Each done completes a replacement list of outputs in logical coordinates.
+      Preview submits exactly one native signed int32 x,y pair per output in
+      that order. Only the requesting resource can finish a preview. Use the
+      generation from the latest done for every request. The server sends
+      result before publishing a changed snapshot. Timeout (15 seconds),
+      resource destruction and topology changes roll back automatically.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="preview">
+      <arg name="generation" type="uint"/>
+      <arg name="positions" type="array"/>
+    </request>
+    <request name="confirm"><arg name="generation" type="uint"/></request>
+    <request name="revert"><arg name="generation" type="uint"/></request>
+    <event name="output">
+      <arg name="connector" type="string"/>
+      <arg name="description" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="done">
+      <arg name="generation" type="uint"/>
+      <arg name="busy" type="uint"/>
+    </event>
+    <enum name="status">
+      <entry name="rejected" value="0"/>
+      <entry name="previewing" value="1"/>
+      <entry name="confirmed" value="2"/>
+      <entry name="reverted" value="3"/>
+      <entry name="cancelled" value="4"/>
+      <entry name="save_failed" value="5"/>
+    </enum>
+    <event name="result"><arg name="status" type="uint" enum="status"/></event>
+    <request name="get_pointer_output" since="2">
+      <description summary="request the output under the pointer once">
+        Each request receives one pointer_output in request order. No pointer
+        coordinates or continuous motion events are exposed.
+      </description>
+    </request>
+    <event name="pointer_output" since="2">
+      <arg name="connector" type="string" summary="empty if unavailable"/>
+    </event>
+  </interface>
+</protocol>

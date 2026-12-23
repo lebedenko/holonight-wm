@@ -227,3 +227,11 @@ foreach icon : icons
   icon_path = join_paths('data', icon)
   install_data(icon_path, install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
 endforeach
+
+test('output-arrangement', executable(
+  'test_output_arrangement',
+  't/output-arrangement.c', 'src/output-arrangement.c',
+  include_directories: labwc_inc,
+  dependencies: [glib, wlroots],
+  build_by_default: false,
+))
