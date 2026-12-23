@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <protocol name="holonight_workspace_membership_v1">
-  <interface name="holonight_workspace_membership_v1" version="2">
+  <interface name="holonight_workspace_membership_v1" version="3">
     <request name="destroy" type="destructor"/>
     <request name="observe">
       <description summary="observe one advertised window">
@@ -12,7 +12,7 @@
       <arg name="handle" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
     </request>
   </interface>
-  <interface name="holonight_workspace_observation_v1" version="2">
+  <interface name="holonight_workspace_observation_v1" version="3">
     <request name="destroy" type="destructor"/>
     <event name="assignment">
       <description summary="initial or changed assignment">
@@ -34,6 +34,19 @@
         without affecting membership. This event grants no capture access.
       </description>
       <arg name="identifier" type="string"/>
+    </event>
+    <request name="move_to_workspace" since="3">
+      <description summary="move this window without following it">
+        Both IDs are opaque ext-workspace IDs. Success is reported by
+        assignment and done. A closed observation remains terminal.
+      </description>
+      <arg name="source" type="string"/>
+      <arg name="destination" type="string"/>
+      <arg name="serial" type="uint" summary="client request cookie"/>
+    </request>
+    <event name="move_rejected" since="3">
+      <description summary="request refused without changing the assignment"/>
+      <arg name="serial" type="uint"/>
     </event>
   </interface>
 </protocol>

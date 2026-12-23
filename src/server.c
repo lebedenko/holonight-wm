@@ -383,6 +383,12 @@ server_global_filter(const struct wl_client *client, const struct wl_global *glo
 }
 
 bool
+membership_allowed(struct wl_client *client, struct wl_global *global)
+{
+	return server_global_filter(client, global, NULL);
+}
+
+bool
 membership_can_list(struct wl_client *client)
 {
 	return server_global_filter(client, server.foreign_toplevel_list->global, NULL);

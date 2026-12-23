@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "foreign-toplevel/membership.h"
 #include <stdlib.h>
+#include <string.h>
+#include "session-lock.h"
 #include <wlr/types/wlr_ext_workspace_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include "holonight-workspace-membership-v1-protocol.h"
@@ -17,6 +19,7 @@ struct observation {
 };
 
 static struct wl_list observations;
+static struct wl_global *membership_global;
 
 static void
 send_state(struct observation *obs)
@@ -70,7 +73,36 @@ destroy(struct wl_client *client, struct wl_resource *resource)
 	wl_resource_destroy(resource);
 }
 
+static void
+move_to_workspace(struct wl_client *client, struct wl_resource *resource,
+		const char *source, const char *destination, uint32_t serial)
+{
+	struct observation *obs = wl_resource_get_user_data(resource);
+	if (!obs) {
+		/* closed already terminated this observation */
+		return;
+	}
+	struct view *view = obs->view;
+	if (!server.session_lock_manager->locked && !view->visible_on_all_workspaces
+			&& membership_allowed(client, membership_global)
+			&& !strcmp(source, view->workspace->ext_workspace->id)) {
+		struct workspace *target;
+		wl_list_for_each(target, &server.workspaces.all, link) {
+			if (target != view->workspace
+					&& !strcmp(destination, target->ext_workspace->id)) {
+				view_move_to_workspace(view, target);
+				if (server.active_view == view) {
+					desktop_focus_topmost_view();
+				}
+				return;
+			}
+		}
+	}
+	holonight_workspace_observation_v1_send_move_rejected(resource, serial);
+}
+
 static const struct holonight_workspace_observation_v1_interface observer = {
+	.move_to_workspace = move_to_workspace,
 	.destroy = destroy,
 };
 
@@ -132,8 +164,9 @@ void
 membership_init(void)
 {
 	wl_list_init(&observations);
-	if (!wl_global_create(server.wl_display,
-			&holonight_workspace_membership_v1_interface, 2, NULL, bind_manager)) {
+	membership_global = wl_global_create(server.wl_display,
+			&holonight_workspace_membership_v1_interface, 3, NULL, bind_manager);
+	if (!membership_global) {
 		wlr_log(WLR_ERROR, "Cannot advertise workspace membership");
 	}
 }
