@@ -103,6 +103,7 @@ reload_config_and_theme(void)
 	rcxml_finish();
 	nag_reset();
 	rcxml_read(rc.config_file);
+	membership_layout_changed();
 	theme_finish(rc.theme);
 	theme_init(rc.theme, rc.theme_name);
 

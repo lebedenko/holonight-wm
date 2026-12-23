@@ -30,6 +30,7 @@
 #include "common/string-helpers.h"
 #include "config/rcxml.h"
 #include "labwc.h"
+#include "foreign-toplevel/membership.h"
 #include "layers.h"
 #include "node.h"
 #include "output-state.h"
@@ -811,6 +812,7 @@ output_finish(void)
 static void
 output_update_for_layout_change(void)
 {
+	membership_layout_changed();
 	output_update_all_usable_areas(/*layout_changed*/ true);
 	session_lock_update_for_layout_change();
 

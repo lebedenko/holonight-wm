@@ -8,6 +8,7 @@
 #include "common/mem.h"
 #include "common/scene-helpers.h"
 #include "labwc.h"
+#include "foreign-toplevel/membership.h"
 #include "node.h"
 #include "output.h"
 
@@ -275,6 +276,7 @@ handle_lock_unlock(struct wl_listener *listener, void *data)
 		wl_container_of(listener, manager, lock_unlock);
 	session_lock_destroy(manager);
 	manager->locked = false;
+	membership_layout_changed();
 
 	if (manager->last_active_view) {
 		desktop_focus_view(manager->last_active_view, /* raise */ false);
@@ -341,6 +343,7 @@ handle_new_session_lock(struct wl_listener *listener, void *data)
 	wl_signal_add(&lock->events.destroy, &manager->lock_destroy);
 
 	manager->locked = true;
+	membership_layout_changed();
 	manager->lock = lock;
 	wlr_session_lock_v1_send_locked(lock);
 }

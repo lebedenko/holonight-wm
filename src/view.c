@@ -551,6 +551,7 @@ view_move(struct view *view, int x, int y)
 void
 view_moved(struct view *view)
 {
+	membership_layout_changed();
 	assert(view);
 	wlr_scene_node_set_position(&view->scene_tree->node,
 		view->current.x, view->current.y);
@@ -740,6 +741,7 @@ _minimize(struct view *view, bool minimized, bool *need_refocus)
 	}
 
 	view->minimized = minimized;
+	membership_layout_changed();
 	wl_signal_emit_mutable(&view->events.minimized, NULL);
 	view_update_visibility(view);
 
@@ -1548,6 +1550,7 @@ view_set_layer(struct view *view, enum view_layer layer)
 		return;
 	}
 	view->layer = layer;
+	membership_layout_changed();
 	wlr_scene_node_reparent(&view->scene_tree->node,
 		view->workspace->view_trees[layer]);
 
@@ -2173,6 +2176,7 @@ move_to_front(struct view *view)
 	wl_list_remove(&view->link);
 	wl_list_insert(&server.views, &view->link);
 	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	membership_layout_changed();
 }
 
 static void
@@ -2181,6 +2185,7 @@ move_to_back(struct view *view)
 	wl_list_remove(&view->link);
 	wl_list_append(&server.views, &view->link);
 	wlr_scene_node_lower_to_bottom(&view->scene_tree->node);
+	membership_layout_changed();
 }
 
 /*
@@ -2383,6 +2388,7 @@ view_update_visibility(struct view *view)
 	}
 
 	wlr_scene_node_set_enabled(&view->scene_tree->node, visible);
+	membership_layout_changed();
 
 	/*
 	 * Show top layer when a fullscreen view is hidden.

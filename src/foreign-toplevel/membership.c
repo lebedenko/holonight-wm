@@ -10,6 +10,10 @@
 #include "view.h"
 #include "foreign-toplevel/foreign.h"
 #include "workspaces.h"
+#include "node.h"
+#include "output.h"
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_scene.h>
 
 struct observation {
 	struct wl_resource *resource;
@@ -20,6 +24,78 @@ struct observation {
 
 static struct wl_list observations;
 static struct wl_global *membership_global;
+static struct wl_list layouts;
+static struct wl_event_source *layout_idle;
+
+static void
+send_layer(struct wl_resource *layout, struct workspace *workspace,
+		enum view_layer layer)
+{
+	struct wlr_scene_node *node;
+	wl_list_for_each(node, &workspace->view_trees[layer]->children, link) {
+		struct view *view = node->data ? node_view_from_node(node) : NULL;
+		if (!view || node != &view->scene_tree->node || !view->mapped
+				|| view->minimized || view->visible_on_all_workspaces
+				|| wlr_box_empty(&view->current)) {
+			continue;
+		}
+		struct observation *obs;
+		wl_list_for_each(obs, &observations, link) {
+			if (obs->view == view && wl_resource_get_client(obs->resource)
+					== wl_resource_get_client(layout)) {
+				const struct wlr_box *box = &view->current;
+				holonight_workspace_layout_v1_send_window(layout, obs->resource,
+					workspace->ext_workspace->id, box->x, box->y,
+					box->width, box->height);
+			}
+		}
+	}
+}
+
+static void
+send_layout(struct wl_resource *layout)
+{
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (!output_is_usable(output)) {
+			continue;
+		}
+		struct wlr_box box;
+		wlr_output_layout_get_box(server.output_layout, output->wlr_output, &box);
+		if (!wlr_box_empty(&box)) {
+			holonight_workspace_layout_v1_send_output(layout,
+				box.x, box.y, box.width, box.height);
+		}
+	}
+	struct workspace *workspace;
+	wl_list_for_each(workspace, &server.workspaces.all, link) {
+		send_layer(layout, workspace, VIEW_LAYER_ALWAYS_ON_BOTTOM);
+		send_layer(layout, workspace, VIEW_LAYER_NORMAL);
+		send_layer(layout, workspace, VIEW_LAYER_ALWAYS_ON_TOP);
+	}
+}
+
+static void
+flush_layouts(void *data)
+{
+	layout_idle = NULL;
+	struct wl_resource *layout;
+	wl_resource_for_each(layout, &layouts) {
+		if (!server.session_lock_manager->locked
+				&& membership_allowed(wl_resource_get_client(layout), membership_global)) {
+			send_layout(layout);
+		}
+		holonight_workspace_layout_v1_send_done(layout);
+	}
+}
+
+void
+membership_layout_changed(void)
+{
+	if (membership_global && !layout_idle && !wl_list_empty(&layouts)) {
+		layout_idle = wl_event_loop_add_idle(server.wl_event_loop, flush_layouts, NULL);
+	}
+}
 
 static void
 send_state(struct observation *obs)
@@ -39,6 +115,7 @@ send_state(struct observation *obs)
 void
 membership_update(struct view *view)
 {
+	membership_layout_changed();
 	struct observation *obs;
 	wl_list_for_each(obs, &observations, link) {
 		if (obs->view == view) {
@@ -56,6 +133,7 @@ detach(struct wl_resource *resource)
 		wl_list_remove(&obs->link);
 		wl_resource_set_user_data(resource, NULL);
 		free(obs);
+		membership_layout_changed();
 	}
 }
 
@@ -136,6 +214,7 @@ observe(struct wl_client *client, struct wl_resource *manager, uint32_t id,
 			wl_signal_add(&handle->events.destroy, &obs->destroy);
 			wl_list_insert(&observations, &obs->link);
 			wl_resource_set_user_data(resource, obs);
+			membership_layout_changed();
 			send_state(obs);
 			return;
 		}
@@ -143,7 +222,31 @@ observe(struct wl_client *client, struct wl_resource *manager, uint32_t id,
 	holonight_workspace_observation_v1_send_closed(resource);
 }
 
+static void
+detach_layout(struct wl_resource *resource)
+{
+	wl_list_remove(wl_resource_get_link(resource));
+}
+
+static void
+subscribe_layout(struct wl_client *client, struct wl_resource *manager, uint32_t id)
+{
+	static const struct holonight_workspace_layout_v1_interface impl = {
+		.destroy = destroy,
+	};
+	struct wl_resource *layout = wl_resource_create(client,
+		&holonight_workspace_layout_v1_interface, wl_resource_get_version(manager), id);
+	if (!layout) {
+		wl_client_post_no_memory(client);
+		return;
+	}
+	wl_resource_set_implementation(layout, &impl, NULL, detach_layout);
+	wl_list_insert(&layouts, wl_resource_get_link(layout));
+	membership_layout_changed();
+}
+
 static const struct holonight_workspace_membership_v1_interface manager_impl = {
+	.subscribe_layout = subscribe_layout,
 	.destroy = destroy,
 	.observe = observe,
 };
@@ -164,8 +267,9 @@ void
 membership_init(void)
 {
 	wl_list_init(&observations);
+	wl_list_init(&layouts);
 	membership_global = wl_global_create(server.wl_display,
-			&holonight_workspace_membership_v1_interface, 3, NULL, bind_manager);
+			&holonight_workspace_membership_v1_interface, 4, NULL, bind_manager);
 	if (!membership_global) {
 		wlr_log(WLR_ERROR, "Cannot advertise workspace membership");
 	}

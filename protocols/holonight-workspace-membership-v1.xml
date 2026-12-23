@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <protocol name="holonight_workspace_membership_v1">
-  <interface name="holonight_workspace_membership_v1" version="3">
+  <interface name="holonight_workspace_membership_v1" version="4">
     <request name="destroy" type="destructor"/>
     <request name="observe">
       <description summary="observe one advertised window">
@@ -11,8 +11,11 @@
       <arg name="id" type="new_id" interface="holonight_workspace_observation_v1"/>
       <arg name="handle" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
     </request>
+    <request name="subscribe_layout" since="4">
+      <arg name="id" type="new_id" interface="holonight_workspace_layout_v1"/>
+    </request>
   </interface>
-  <interface name="holonight_workspace_observation_v1" version="3">
+  <interface name="holonight_workspace_observation_v1" version="4">
     <request name="destroy" type="destructor"/>
     <event name="assignment">
       <description summary="initial or changed assignment">
@@ -48,5 +51,30 @@
       <description summary="request refused without changing the assignment"/>
       <arg name="serial" type="uint"/>
     </event>
+  </interface>
+  <interface name="holonight_workspace_layout_v1" version="4">
+    <description summary="complete logical desktop snapshots">
+      Each batch replaces the previous layout at done. Outputs and window
+      content use global logical coordinates. Windows are sent bottom to top
+      within each workspace. Pinned, minimized and unmapped views are omitted.
+      Ignore destroyed observations. An empty batch clears all placement
+      while locked or access is denied. This grants no capture permission.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="output">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="window">
+      <arg name="observation" type="object" interface="holonight_workspace_observation_v1"/>
+      <arg name="workspace" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="done"/>
   </interface>
 </protocol>
