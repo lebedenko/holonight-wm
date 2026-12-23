@@ -698,6 +698,8 @@ handle_new_output(struct wl_listener *listener, void *data)
 	output->wlr_output = wlr_output;
 	wlr_output->data = output;
 	output->id_bit = id_bit;
+	static uint32_t next_placement_id;
+	output->placement_id = ++next_placement_id;
 	output_state_init(output);
 
 	wl_list_insert(&server.outputs, &output->link);
@@ -812,7 +814,6 @@ output_finish(void)
 static void
 output_update_for_layout_change(void)
 {
-	membership_layout_changed();
 	output_update_all_usable_areas(/*layout_changed*/ true);
 	session_lock_update_for_layout_change();
 
@@ -1252,6 +1253,7 @@ void
 output_update_usable_area(struct output *output)
 {
 	if (update_usable_area(output)) {
+		membership_topology_changed();
 		regions_update_geometry(output);
 #if HAVE_XWAYLAND
 		xwayland_update_workarea();
@@ -1275,6 +1277,7 @@ output_update_all_usable_areas(bool layout_changed)
 		}
 	}
 	if (usable_area_changed || layout_changed) {
+		membership_topology_changed();
 #if HAVE_XWAYLAND
 		xwayland_update_workarea();
 #endif

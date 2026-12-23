@@ -38,6 +38,7 @@ struct output {
 	 * disconnected and connected again.
 	 */
 	uint64_t id_bit;
+	uint32_t placement_id;
 };
 
 #undef LAB_NR_LAYERS

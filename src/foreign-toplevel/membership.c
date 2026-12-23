@@ -12,6 +12,10 @@
 #include "workspaces.h"
 #include "node.h"
 #include "output.h"
+#include "regions.h"
+#include "ssd.h"
+#include "common/border.h"
+#include "window-rules.h"
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 
@@ -26,6 +30,62 @@ static struct wl_list observations;
 static struct wl_global *membership_global;
 static struct wl_list layouts;
 static struct wl_event_source *layout_idle;
+
+static uint32_t topology = 1;
+
+void
+membership_topology_changed(void)
+{
+	++topology;
+	membership_layout_changed();
+}
+
+static uint32_t
+policy(struct view *view)
+{
+	if (!view->mapped || view->minimized || view->visible_on_all_workspaces
+			|| window_rules_get_property(view, "fixedPosition") == LAB_PROP_TRUE) {
+		return HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_FIXED;
+	}
+	if (view->fullscreen) {
+		return HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_FULLSCREEN;
+	}
+	if (view->maximized != VIEW_AXIS_NONE) {
+		return HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_MAXIMIZED;
+	}
+	return view_is_tiled(view) ? HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_TILED
+		: HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_FLOATING;
+}
+
+static void
+send_policy(struct wl_resource *layout, struct view *view)
+{
+	uint32_t mode = policy(view);
+	holonight_workspace_layout_v1_send_placement_policy(layout, mode);
+	if (mode != HOLONIGHT_WORKSPACE_LAYOUT_V1_POLICY_TILED) {
+		return;
+	}
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (!output_is_usable(output)) {
+			continue;
+		}
+		struct wlr_box box = { 0 };
+		if (view->tiled) {
+			box = view_get_edge_snap_box(view, output, view->tiled);
+		} else if (view->tiled_region) {
+			struct region *region = regions_from_name(
+				view->tiled_region->name, output);
+			if (region) {
+				box = view_get_region_snap_box(view, region);
+			}
+		}
+		if (!wlr_box_empty(&box)) {
+			holonight_workspace_layout_v1_send_tile_target(layout,
+				output->placement_id, box.x, box.y, box.width, box.height);
+		}
+	}
+}
 
 static void
 send_layer(struct wl_resource *layout, struct workspace *workspace,
@@ -47,6 +107,9 @@ send_layer(struct wl_resource *layout, struct workspace *workspace,
 				holonight_workspace_layout_v1_send_window(layout, obs->resource,
 					workspace->ext_workspace->id, box->x, box->y,
 					box->width, box->height);
+				if (wl_resource_get_version(layout) >= 5) {
+					send_policy(layout, view);
+				}
 			}
 		}
 	}
@@ -65,6 +128,12 @@ send_layout(struct wl_resource *layout)
 		if (!wlr_box_empty(&box)) {
 			holonight_workspace_layout_v1_send_output(layout,
 				box.x, box.y, box.width, box.height);
+			if (wl_resource_get_version(layout) >= 5) {
+				struct wlr_box area = output_usable_area_in_layout_coords(output);
+				holonight_workspace_layout_v1_send_output_details(layout,
+					output->placement_id, topology, area.x, area.y,
+					area.width, area.height);
+			}
 		}
 	}
 	struct workspace *workspace;
@@ -179,7 +248,85 @@ move_to_workspace(struct wl_client *client, struct wl_resource *resource,
 	holonight_workspace_observation_v1_send_move_rejected(resource, serial);
 }
 
+static bool
+apply_placement(struct view *view, const char *destination,
+		uint32_t output_id, int x, int y)
+{
+	struct workspace *target = NULL, *workspace;
+	wl_list_for_each(workspace, &server.workspaces.all, link) {
+		if (!strcmp(destination, workspace->ext_workspace->id)) {
+			target = workspace;
+			break;
+		}
+	}
+	if (!target || !policy(view) || wlr_box_empty(&view->current)) {
+		return false;
+	}
+
+	struct output *output;
+	wl_list_for_each(output, &server.outputs, link) {
+		if (output->placement_id != output_id || !output_is_usable(output)) {
+			continue;
+		}
+		struct wlr_box area = output_usable_area_in_layout_coords(output);
+		if (wlr_box_empty(&area) || (view->tiled_region
+				&& !regions_from_name(view->tiled_region->name, output))) {
+			return false;
+		}
+		/* Reject unrelated coordinates before any workspace mutation. */
+		struct wlr_box box;
+		wlr_output_layout_get_box(server.output_layout, output->wlr_output, &box);
+		if ((int64_t)x + view->current.width <= box.x
+				|| (int64_t)y + view->current.height <= box.y
+				|| x >= box.x + box.width || y >= box.y + box.height) {
+			return false;
+		}
+		bool transfer = target != view->workspace;
+		if (transfer) {
+			view_move_to_workspace(view, target);
+		}
+		if (view_is_floating(view)) {
+			struct border margin = ssd_get_margin(view->ssd);
+			int right = area.x + area.width - view->current.width - margin.right;
+			int bottom = area.y + area.height - view->current.height - margin.bottom;
+			x = x > right ? right : x;
+			y = y > bottom ? bottom : y;
+			view_set_output(view, output);
+			view_move(view, x < area.x + margin.left ? area.x + margin.left : x,
+				y < area.y + margin.top ? area.y + margin.top : y);
+		} else if (view->output != output) {
+			view_move_to_output(view, output);
+		}
+		if (transfer && server.active_view == view) {
+			desktop_focus_topmost_view();
+		}
+		membership_layout_changed();
+		return true;
+	}
+	return false;
+}
+
+static void
+place(struct wl_client *client, struct wl_resource *resource,
+		const char *source, const char *destination, uint32_t output_id,
+		uint32_t generation, int32_t x, int32_t y, uint32_t serial)
+{
+	struct observation *obs = wl_resource_get_user_data(resource);
+	if (!obs) {
+		return; /* closed is terminal */
+	}
+	if (!server.session_lock_manager->locked && generation == topology
+			&& membership_allowed(client, membership_global)
+			&& !strcmp(source, obs->view->workspace->ext_workspace->id)
+			&& apply_placement(obs->view, destination, output_id, x, y)) {
+		holonight_workspace_observation_v1_send_placed(resource, serial);
+	} else {
+		holonight_workspace_observation_v1_send_placement_rejected(resource, serial);
+	}
+}
+
 static const struct holonight_workspace_observation_v1_interface observer = {
+	.place = place,
 	.move_to_workspace = move_to_workspace,
 	.destroy = destroy,
 };
@@ -269,7 +416,7 @@ membership_init(void)
 	wl_list_init(&observations);
 	wl_list_init(&layouts);
 	membership_global = wl_global_create(server.wl_display,
-			&holonight_workspace_membership_v1_interface, 4, NULL, bind_manager);
+			&holonight_workspace_membership_v1_interface, 5, NULL, bind_manager);
 	if (!membership_global) {
 		wlr_log(WLR_ERROR, "Cannot advertise workspace membership");
 	}

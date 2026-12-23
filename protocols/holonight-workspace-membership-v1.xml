@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <protocol name="holonight_workspace_membership_v1">
-  <interface name="holonight_workspace_membership_v1" version="4">
+  <interface name="holonight_workspace_membership_v1" version="5">
     <request name="destroy" type="destructor"/>
     <request name="observe">
       <description summary="observe one advertised window">
@@ -15,7 +15,7 @@
       <arg name="id" type="new_id" interface="holonight_workspace_layout_v1"/>
     </request>
   </interface>
-  <interface name="holonight_workspace_observation_v1" version="4">
+  <interface name="holonight_workspace_observation_v1" version="5">
     <request name="destroy" type="destructor"/>
     <event name="assignment">
       <description summary="initial or changed assignment">
@@ -51,8 +51,29 @@
       <description summary="request refused without changing the assignment"/>
       <arg name="serial" type="uint"/>
     </event>
+    <request name="place" since="5">
+      <description summary="place without following">
+        Use the output lifetime and topology from the latest layout batch.
+        Coordinates specify the logical content origin. For managed states
+        the compositor retains the state and computes geometry. Success means
+        the compositor applied the request, not that a client has redrawn.
+      </description>
+      <arg name="source" type="string"/>
+      <arg name="destination" type="string"/>
+      <arg name="output_id" type="uint"/>
+      <arg name="topology" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="serial" type="uint"/>
+    </request>
+    <event name="placed" since="5">
+      <arg name="serial" type="uint"/>
+    </event>
+    <event name="placement_rejected" since="5">
+      <arg name="serial" type="uint"/>
+    </event>
   </interface>
-  <interface name="holonight_workspace_layout_v1" version="4">
+  <interface name="holonight_workspace_layout_v1" version="5">
     <description summary="complete logical desktop snapshots">
       Each batch replaces the previous layout at done. Outputs and window
       content use global logical coordinates. Windows are sent bottom to top
@@ -76,5 +97,35 @@
       <arg name="height" type="int"/>
     </event>
     <event name="done"/>
+    <event name="output_details" since="5">
+      <description summary="identity and logical usable area of the preceding output"/>
+      <arg name="output_id" type="uint"/>
+      <arg name="topology" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <enum name="policy" since="5">
+      <entry name="fixed" value="0"/>
+      <entry name="floating" value="1"/>
+      <entry name="maximized" value="2"/>
+      <entry name="fullscreen" value="3"/>
+      <entry name="tiled" value="4"/>
+    </enum>
+    <event name="placement_policy" since="5">
+      <description summary="allowed placement for the preceding window"/>
+      <arg name="mode" type="uint" enum="policy"/>
+    </event>
+    <event name="tile_target" since="5">
+      <description summary="logical content rectangle for the preceding tiled window">
+        Sent once per compatible output. The compositor retains the edge or named region.
+      </description>
+      <arg name="output_id" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
   </interface>
 </protocol>
