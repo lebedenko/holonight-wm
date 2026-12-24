@@ -10,8 +10,12 @@ request per connected monitor. Earlier bindings see and submit only active
 heads. Check the entire draft before changing hardware. The enabled subset must
 be nonempty, connected by shared edges and free of overlaps.
 
-Test and commit the hardware batch before attaching replacement scene outputs
-and evacuating disabled ones. Reuse labwc's workspace, layer, cursor and view
+When only one monitor needs a hardware change and it is being enabled,
+use labwc's per-output test and commit path. This lets wlroots prepare the
+first frame on a disabled DRM connector while leaving the other GPU alone.
+Keep batch testing and commit for changes spanning several monitors.
+Verify hardware state before attaching scene outputs and evacuating disabled
+ones. Reuse labwc's workspace, layer, cursor and view
 updates. Roll back the captured state on preview interruption. Retry failed
 heads individually and prefer eDP, LVDS or DSI if no enabled monitor survives.
 The virtual fallback remains labwc's responsibility.

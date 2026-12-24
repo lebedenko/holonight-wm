@@ -303,7 +303,7 @@ bool
 arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 {
 	struct wlr_backend_output_state states[64] = {0};
-	bool valid = true, changed = false;
+	bool valid = true;
 	for (int i = 0; i < layout->count; i++) {
 		const struct monitor *m = &layout->monitors[i];
 		struct wlr_output *o = states[i].output = m->output;
@@ -312,7 +312,6 @@ arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 		wlr_output_state_init(state);
 		if (o->enabled == m->disabled) {
 			wlr_output_state_set_enabled(state, !m->disabled);
-			changed = true;
 		}
 		if (m->disabled) {
 			continue;
@@ -332,10 +331,31 @@ arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 				|| o->height != s->height || o->refresh != s->refresh) {
 			wlr_output_state_set_custom_mode(state, s->width, s->height, s->refresh);
 		}
-		changed |= state->committed != 0;
 	}
-	bool ok = valid && (!changed || (wlr_backend_test(backend, states, layout->count)
-		&& wlr_backend_commit(backend, states, layout->count)));
+
+	/* A disabled DRM connector may have no scanout buffer. For a lone
+	 * enable, use labwc's per-output path so wlroots can prepare the first
+	 * frame without submitting unchanged outputs on other GPUs. */
+	struct wlr_backend_output_state *single = NULL;
+	int changed = 0;
+	for (int i = 0; i < layout->count; i++) {
+		if (states[i].base.committed) {
+			single = &states[i];
+			changed++;
+		}
+	}
+	bool ok = valid;
+	if (valid && changed == 1 && (single->base.committed & WLR_OUTPUT_STATE_ENABLED)
+			&& single->base.enabled) {
+		ok = wlr_output_test_state(single->output, &single->base)
+			&& wlr_output_commit_state(single->output, &single->base);
+		if (!ok) {
+			wlr_log(WLR_ERROR, "Failed to enable %s", single->output->name);
+		}
+	} else if (valid && changed) {
+		ok = wlr_backend_test(backend, states, layout->count)
+			&& wlr_backend_commit(backend, states, layout->count);
+	}
 	for (int i = 0; i < layout->count; i++) {
 		wlr_output_state_finish(&states[i].base);
 		ok &= states[i].output->enabled != layout->monitors[i].disabled

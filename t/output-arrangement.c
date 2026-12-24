@@ -7,13 +7,49 @@
 /* Inject non-atomic backend behavior without a DRM device. */
 static bool test_ok, partial;
 static int commits;
+static int enable_commits;
 static struct wlr_output *failed;
+
+/* Model a DRM panel which needs the per-output modeset path to
+ * prepare its first frame after losing its scanout buffer. */
+bool
+wlr_output_test_state(struct wlr_output *output, const struct wlr_output_state *state)
+{
+	g_assert_false(output->enabled);
+	g_assert_true(state->committed & WLR_OUTPUT_STATE_ENABLED);
+	g_assert_true(state->enabled);
+	g_assert_true(state->committed & WLR_OUTPUT_STATE_MODE);
+	return test_ok && output != failed;
+}
+
+bool
+wlr_output_commit_state(struct wlr_output *output, const struct wlr_output_state *state)
+{
+	g_assert_true(output != failed);
+	enable_commits++;
+	output->enabled = state->enabled;
+	if (state->mode) {
+		output->current_mode = state->mode;
+		output->width = state->mode->width;
+		output->height = state->mode->height;
+		output->refresh = state->mode->refresh;
+	}
+	if (state->committed & WLR_OUTPUT_STATE_SCALE) {
+		output->scale = state->scale;
+	}
+	return true;
+}
 
 bool
 wlr_backend_test(struct wlr_backend *backend,
 		const struct wlr_backend_output_state *states, size_t count)
 {
-	return test_ok && (!failed || states[0].output != failed);
+	for (size_t i = 0; i < count; i++) {
+		if (states[i].output == failed || (states[i].base.enabled && states[i].base.mode)) {
+			return false;
+		}
+	}
+	return test_ok;
 }
 
 bool
@@ -33,6 +69,36 @@ wlr_backend_commit(struct wlr_backend *backend,
 		}
 	}
 	return true;
+}
+
+static void
+test_panel_resume(void)
+{
+	struct wlr_output panel = {.name = "eDP-1", .scale = 1};
+	struct wlr_output external = {.name = "DP-3", .enabled = true,
+		.width = 3840, .height = 2160, .scale = 1.5f};
+	struct wlr_output_mode mode = {.width = 2560, .height = 1600, .refresh = 240001};
+	wl_list_init(&panel.modes);
+	wl_list_insert(&panel.modes, &mode.link);
+	wl_list_init(&external.modes);
+	struct layout layout = {2, {{.output = &external, .box = {2048, 0}}, {.output = &panel}}};
+	monitor_read(&layout.monitors[0]);
+	monitor_read(&layout.monitors[1]);
+	g_assert_true(monitor_configure(&layout.monitors[1], 1, 150));
+	g_assert_true(arrangement_valid(&layout));
+
+	int before = commits, enables_before = enable_commits;
+	failed = &panel;
+	g_assert_false(arrangement_commit(NULL, &layout));
+	g_assert_false(panel.enabled);
+	g_assert_true(external.enabled);
+	failed = NULL;
+	g_assert_true(arrangement_commit(NULL, &layout));
+	g_assert_cmpint(commits, ==, before);
+	g_assert_cmpint(enable_commits, ==, enables_before + 1);
+	g_assert_true(panel.enabled);
+	g_assert_true(panel.current_mode == &mode);
+	g_assert_cmpfloat(panel.scale, ==, 1.25f);
 }
 
 int
@@ -68,6 +134,7 @@ main(void)
 	g_assert_false(arrangement_commit(NULL, &layout));
 	partial = false;
 	g_assert_true(arrangement_commit(NULL, &layout));
+	test_panel_resume();
 	struct wlr_output_mode mode = {.width = 2560, .height = 1600, .refresh = 59940};
 	wl_list_insert(&a.modes, &mode.link);
 	draft.monitors[0].state.transform = WL_OUTPUT_TRANSFORM_90;
