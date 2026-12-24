@@ -356,6 +356,11 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 		wl_display_terminate(server.wl_display);
 	}
 
+	/* Disabled outputs have no layout removal signal. */
+	if (server.new_output.notify && !wlr_output_layout_get(server.output_layout, output->wlr_output)
+			&& !output_virtual_is_fallback(output->wlr_output)) {
+		do_output_layout_change();
+	}
 	free(output);
 }
 
@@ -824,6 +829,7 @@ void
 output_finish(void)
 {
 	wl_list_remove(&server.new_output.link);
+	server.new_output.notify = NULL;
 	output_manager_finish();
 }
 
@@ -840,6 +846,39 @@ output_update_for_layout_change(void)
 	 */
 	wlr_cursor_move(server.seat.cursor, NULL, 0, 0);
 	cursor_update_image(&server.seat);
+}
+
+void
+output_set_layout_membership(struct output *output, bool enabled)
+{
+	struct wlr_output *o = output->wlr_output;
+	if (!!wlr_output_layout_get(server.output_layout, o) == enabled) {
+		return;
+	}
+	/* Layer clients may outlive removal of their wl_output global. */
+	for (size_t i = 0; i < ARRAY_SIZE(output->layer_tree); i++) {
+		wlr_scene_node_set_enabled(&output->layer_tree[i]->node, enabled);
+	}
+	wlr_scene_node_set_enabled(&output->layer_popup_tree->node, enabled);
+	wlr_scene_node_set_enabled(&output->session_lock_tree->node, enabled);
+	if (enabled) {
+		add_output_to_layout(output);
+		wlr_output_schedule_frame(o);
+	} else {
+		regions_evacuate_output(output);
+
+		wlr_ext_workspace_group_handle_v1_output_leave(
+			server.workspaces.ext_group, output->wlr_output);
+
+		/*
+		 * wlr_output_layout_remove() only unbinds the
+		 * wlr_scene_output from the layout; it does not
+		 * destroy it. Destroy explicitly to avoid a leak.
+		 */
+		wlr_scene_output_destroy(output->scene_output);
+		wlr_output_layout_remove(server.output_layout, o);
+		output->scene_output = NULL;
+	}
 }
 
 static bool
@@ -908,39 +947,12 @@ output_config_apply(struct wlr_output_configuration_v1 *config)
 		 * through. Note that at startup, the output may have already
 		 * been enabled but not yet been added to the layout.
 		 */
-		bool was_in_layout =
-			!!wlr_output_layout_get(server.output_layout, o);
-
+		output_set_layout_membership(output, output_enabled);
 		if (output_enabled) {
-			if (!was_in_layout) {
-				add_output_to_layout(output);
+			struct wlr_output_layout_output *pos = wlr_output_layout_get(server.output_layout, o);
+			if (pos && (pos->x != head->state.x || pos->y != head->state.y)) {
+				wlr_output_layout_add(server.output_layout, o, head->state.x, head->state.y);
 			}
-
-			struct wlr_box pos = {0};
-			wlr_output_layout_get_box(server.output_layout, o, &pos);
-			if (pos.x != head->state.x || pos.y != head->state.y) {
-				/*
-				 * This overrides the automatic layout
-				 *
-				 * wlr_output_layout_add() in fact means _move()
-				 */
-				wlr_output_layout_add(server.output_layout, o,
-					head->state.x, head->state.y);
-			}
-		} else if (was_in_layout) {
-			regions_evacuate_output(output);
-
-			wlr_ext_workspace_group_handle_v1_output_leave(
-				server.workspaces.ext_group, output->wlr_output);
-
-			/*
-			 * wlr_output_layout_remove() only unbinds the
-			 * wlr_scene_output from the layout; it does not
-			 * destroy it. Destroy explicitly to avoid a leak.
-			 */
-			wlr_scene_output_destroy(output->scene_output);
-			wlr_output_layout_remove(server.output_layout, o);
-			output->scene_output = NULL;
 		}
 	}
 
@@ -1324,6 +1336,12 @@ handle_output_power_manager_set_mode(struct wl_listener *listener, void *data)
 	struct output *output = event->output->data;
 	assert(output);
 
+	if (event->mode == ZWLR_OUTPUT_POWER_V1_MODE_OFF) {
+		output_layout_cancel();
+	}
+	if (!output->scene_output) {
+		return;
+	}
 	switch (event->mode) {
 	case ZWLR_OUTPUT_POWER_V1_MODE_OFF:
 		if (!event->output->enabled) {

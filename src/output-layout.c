@@ -6,6 +6,7 @@
 #include "labwc.h"
 #include "output-layout.h"
 #include "output.h"
+#include "output-virtual.h"
 #include "session-lock.h"
 #include "foreign-toplevel/membership.h"
 #include "holonight-output-layout-v1-protocol.h"
@@ -24,6 +25,9 @@ send_snapshot(struct wl_resource *resource)
 	for (int i = 0; i < current.count; i++) {
 		struct monitor *m = &current.monitors[i];
 		struct wlr_output *o = m->output;
+		if (m->disabled && wl_resource_get_version(resource) < 4) {
+			continue;
+		}
 		holonight_output_layout_v1_send_output(resource, o->name,
 			o->description ? o->description : o->name,
 			m->box.x, m->box.y, m->box.width, m->box.height);
@@ -40,6 +44,9 @@ send_snapshot(struct wl_resource *resource)
 			holonight_output_layout_v1_send_configuration(resource, key, s->mode,
 				s->width, s->height, s->refresh,
 				g_ascii_dtostr(scale, sizeof(scale), s->scale), s->transform);
+			if (wl_resource_get_version(resource) >= 4) {
+				holonight_output_layout_v1_send_enablement(resource, !m->disabled);
+			}
 		}
 	}
 	if (wl_resource_get_version(resource) >= 3) {
@@ -68,10 +75,21 @@ apply(struct layout layout)
 	server.pending_output_layout_change++;
 	for (int i = 0; i < layout.count; i++) {
 		struct monitor *m = &layout.monitors[i];
+		if (m->disabled) {
+			continue;
+		}
+		output_set_layout_membership(output_from_wlr_output(m->output), true);
 		struct wlr_output_layout_output *pos =
 			wlr_output_layout_get(server.output_layout, m->output);
-		if (pos->x != m->box.x || pos->y != m->box.y) {
+		if (pos && (pos->x != m->box.x || pos->y != m->box.y)) {
 			wlr_output_layout_add(server.output_layout, m->output, m->box.x, m->box.y);
+		}
+	}
+	/* Attach replacements before evacuating the old desktop. */
+	for (int i = 0; i < layout.count; i++) {
+		struct monitor *m = &layout.monitors[i];
+		if (m->disabled) {
+			output_set_layout_membership(output_from_wlr_output(m->output), false);
 		}
 	}
 	server.pending_output_layout_change--;
@@ -88,54 +106,13 @@ commit(const struct layout *layout)
 	return ok;
 }
 
-static void
-connect_outputs(struct layout *layout)
-{
-	if (arrangement_valid(layout)) {
-		return;
-	}
-	int x = 0;
-	for (int i = 0; i < layout->count; i++) {
-		struct wlr_box *box = &layout->monitors[i].box;
-		box->x = x;
-		box->y = 0;
-		x += box->width;
-	}
-}
-
 static bool
 recover(struct layout *layout)
 {
-	if (commit(layout)) {
-		return true;
-	}
-	/* A partial backend commit may leave some displays at their new
-	 * modes. Keep working timings and retry failed heads individually. */
-	wlr_log(WLR_ERROR, "Output rollback failed, recovering active outputs");
-	for (int i = 0; i < layout->count; i++) {
-		struct monitor *m = &layout->monitors[i];
-		if (!monitor_matches(m)) {
-			struct layout single = {1, {*m}};
-			if (!commit(&single)) {
-				/* Prefer a known supported timing if the captured mode
-				 * disappeared or cannot be set on its own. */
-				struct monitor *candidate = &single.monitors[0];
-				monitor_read(candidate);
-				struct wlr_output_mode *mode;
-				int index = 0;
-				wl_list_for_each(mode, &m->output->modes, link) {
-					index++;
-					if (mode->preferred && monitor_configure(candidate, index, 120)
-							&& commit(&single)) {
-						break;
-					}
-				}
-			}
-			monitor_read(m);
-		}
-	}
-	connect_outputs(layout);
-	return false;
+	server.pending_output_layout_change++;
+	bool restored = arrangement_recover(server.backend, layout);
+	server.pending_output_layout_change--;
+	return restored;
 }
 
 static void
@@ -214,25 +191,52 @@ output_layout_sync(void)
 		return;
 	}
 	struct layout next = {0};
-	struct wlr_output_layout_output *pos;
-	wl_list_for_each(pos, &server.output_layout->outputs, link) {
-		if (next.count == 64) {
-			return;
+	struct output *output;
+	wl_list_for_each_reverse(output, &server.outputs, link) {
+		struct wlr_output *o = output->wlr_output;
+		if (o->non_desktop || output_virtual_is_fallback(o)) {
+			continue;
 		}
 		struct monitor *m = &next.monitors[next.count++];
-		m->output = pos->output;
+		m->output = o;
 		monitor_read(m);
-		wlr_output_layout_get_box(server.output_layout, m->output, &m->box);
-		if (wlr_box_empty(&m->box)) {
-			return; /* Wait for the initial modeset. */
+		m->disabled = !wlr_output_layout_get(server.output_layout, o);
+		if (m->disabled) {
+			/* A disabled DRM connector can lose its current mode. */
+			for (int j = 0; j < current.count; j++) {
+				const struct monitor *old = &current.monitors[j];
+				if (old->output == o && old->state.modes_hash == m->state.modes_hash) {
+					*m = *old;
+					m->disabled = true;
+					break;
+				}
+			}
+			if (wlr_box_empty(&m->box)) {
+				struct wlr_output_mode *mode;
+				int id = 0;
+				wl_list_for_each(mode, &o->modes, link) {
+					++id;
+					if (mode->preferred || id == 1) {
+						monitor_configure(m, id, 0);
+					}
+				}
+			}
+		} else {
+			wlr_output_layout_get_box(server.output_layout, o, &m->box);
+			if (wlr_box_empty(&m->box)) {
+				return; /* Wait for the initial modeset. */
+			}
 		}
 	}
 	bool topology = next.count != current.count;
+	bool reenabled = false;
 	bool resized = false, moved = false;
 	for (int i = 0; i < next.count; i++) {
 		struct monitor a = current.monitors[i], b = next.monitors[i];
 		topology |= a.output != b.output;
-		resized |= a.output != b.output || !monitor_matches(&a)
+		reenabled |= a.disabled && !b.disabled;
+		resized |= a.output != b.output || a.disabled != b.disabled
+			|| a.state.modes_hash != b.state.modes_hash || (!b.disabled && !monitor_matches(&a))
 			|| a.box.width != b.box.width
 			|| a.box.height != b.box.height;
 		moved |= a.box.x != b.box.x || a.box.y != b.box.y;
@@ -252,6 +256,11 @@ output_layout_sync(void)
 		finish(recover(&next) ? HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_CANCELLED
 			: HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_DEGRADED);
 	}
+	if (topology) {
+		server.pending_output_layout_change++;
+		arrangement_ensure_active(server.backend, &next);
+		server.pending_output_layout_change--;
+	}
 	if (next.count == current.count + 1) {
 		for (int i = 0; i < next.count; i++) {
 			int j = 0;
@@ -265,10 +274,10 @@ output_layout_sync(void)
 		}
 	}
 	if (topology || interrupted || (resized && !moved)) {
-		connect_outputs(&next);
+		arrangement_connect(&next);
 	}
 	/* Coalesce initial backend discovery before resolving a monitor set. */
-	if (topology && !discovery) {
+	if ((topology || reenabled) && !discovery) {
 		discovery = wl_event_loop_add_idle(server.wl_event_loop, restore_profile, NULL);
 	}
 	apply(next);
@@ -283,26 +292,42 @@ allowed(struct wl_client *client, uint32_t serial)
 
 static void
 start_preview(struct wl_client *client, struct wl_resource *r, uint32_t serial,
-		struct wl_array *data, bool combined)
+		struct wl_array *data, size_t stride)
 {
 	struct layout draft = current;
-	size_t stride = combined ? 4 : 2;
+	size_t count = 0;
+	for (int i = 0; i < draft.count; i++) {
+		if (!draft.monitors[i].disabled || wl_resource_get_version(r) >= 4) {
+			count++;
+		}
+	}
 	if (owner || discovery || !allowed(client, serial)
-			|| data->size != draft.count * stride * sizeof(int32_t)) {
+			|| data->size != count * stride * sizeof(int32_t)) {
 		goto rejected;
 	}
 	const int32_t *tuple = data->data;
-	for (int i = 0; i < draft.count; i++, tuple += stride) {
+	for (int i = 0; i < draft.count; i++) {
 		struct monitor *m = &draft.monitors[i];
+		if (m->disabled && wl_resource_get_version(r) < 4) {
+			continue;
+		}
 		m->box.x = tuple[0];
 		m->box.y = tuple[1];
-		if (!monitor_matches(m)) {
+		/* An active but unpowered head belongs to DPMS. */
+		if ((!m->disabled && !m->output->enabled) || !monitor_matches(m)) {
 			output_layout_sync();
 			goto rejected;
 		}
-		if (combined && !monitor_configure(m, tuple[2], tuple[3])) {
+		if (stride >= 4 && !monitor_configure(m, tuple[2], tuple[3])) {
 			goto rejected;
 		}
+		if (stride == 5) {
+			if (tuple[4] != 0 && tuple[4] != 1) {
+				goto rejected;
+			}
+			m->disabled = !tuple[4];
+		}
+		tuple += stride;
 	}
 	if (!arrangement_valid(&draft)) {
 		goto rejected;
@@ -330,14 +355,21 @@ static void
 preview(struct wl_client *client, struct wl_resource *r, uint32_t serial,
 		struct wl_array *positions)
 {
-	start_preview(client, r, serial, positions, false);
+	start_preview(client, r, serial, positions, 2);
 }
 
 static void
 configure(struct wl_client *client, struct wl_resource *r, uint32_t serial,
 		struct wl_array *configuration)
 {
-	start_preview(client, r, serial, configuration, true);
+	start_preview(client, r, serial, configuration, 4);
+}
+
+static void
+configure_outputs(struct wl_client *client, struct wl_resource *r, uint32_t serial,
+		struct wl_array *configuration)
+{
+	start_preview(client, r, serial, configuration, 5);
 }
 
 static void
@@ -391,6 +423,7 @@ unbind(struct wl_resource *r)
 }
 
 static const struct holonight_output_layout_v1_interface implementation = {
+	.configure_outputs = configure_outputs,
 	.configure = configure,
 	.get_pointer_output = get_pointer_output,
 	.destroy = destroy, .preview = preview, .confirm = confirm, .revert = revert,
@@ -416,5 +449,5 @@ output_layout_init(void)
 {
 	wl_list_init(&resources);
 	global = wl_global_create(server.wl_display,
-		&holonight_output_layout_v1_interface, 3, NULL, bind_layout);
+		&holonight_output_layout_v1_interface, 4, NULL, bind_layout);
 }

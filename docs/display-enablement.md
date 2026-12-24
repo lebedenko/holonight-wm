@@ -1,0 +1,26 @@
+# M10 display enablement
+
+The private output layout global uses labwc's desktop output list for discovery.
+It skips the compositor fallback and non-desktop connectors. Layout membership
+defines enablement, so DPMS keeps a monitor in the snapshot. A disabled head
+retains its logical box and last configured timing even if DRM clears the mode.
+
+Version 4 adds an enablement event after each configuration and a five-integer
+request per connected monitor. Earlier bindings see and submit only active
+heads. Check the entire draft before changing hardware. The enabled subset must
+be nonempty, connected by shared edges and free of overlaps.
+
+Test and commit the hardware batch before attaching replacement scene outputs
+and evacuating disabled ones. Reuse labwc's workspace, layer, cursor and view
+updates. Roll back the captured state on preview interruption. Retry failed
+heads individually and prefer eDP, LVDS or DSI if no enabled monitor survives.
+The virtual fallback remains labwc's responsibility.
+
+Only Keep atomically replaces the complete set's file in outputs-v3. The v3
+list adds an enabled bit to the [M9 record](display-modes.md). An absent file
+permits lookup in outputs-v2 then outputs-v1 with all monitors active. Reject
+the whole profile on any invalid record. Recovery and discovery never write it.
+
+Run the Meson output-arrangement test for validation, profile migration and
+injected hardware failures. Use the umbrella smoke test for protocol lifetime,
+physical output simulation and restart.

@@ -15,6 +15,7 @@ struct monitor {
 	struct wlr_output *output;
 	struct wlr_box box;
 	struct display_state state;
+	bool disabled;
 };
 
 struct layout {
@@ -32,3 +33,6 @@ bool monitor_configure(struct monitor *monitor, int mode, int scale120);
 bool monitor_matches(const struct monitor *monitor);
 struct wlr_backend;
 bool arrangement_commit(struct wlr_backend *backend, const struct layout *layout);
+void arrangement_connect(struct layout *layout);
+void arrangement_ensure_active(struct wlr_backend *backend, struct layout *layout);
+bool arrangement_recover(struct wlr_backend *backend, struct layout *layout);

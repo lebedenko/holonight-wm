@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="holonight_output_layout_v1">
-  <interface name="holonight_output_layout_v1" version="3">
+  <interface name="holonight_output_layout_v1" version="4">
     <description summary="desktop output transactions">
       Each done completes a replacement list of outputs in logical coordinates.
       Preview submits exactly one native signed int32 x,y pair per output in
@@ -82,5 +82,20 @@
     <event name="ownership" since="3">
       <arg name="owned" type="uint"/>
     </event>
+    <event name="enablement" since="4">
+      <description summary="layout membership of the preceding connected monitor">
+        Versions 1 through 3 only see active outputs. Disabled monitors retain
+        their last geometry and mode. Temporary power saving leaves membership unchanged.
+      </description>
+      <arg name="enabled" type="uint"/>
+    </event>
+    <request name="configure_outputs" since="4">
+      <description summary="preview connected monitor configuration">
+        As configure, with a fifth native int32 per tuple, enabled (0 or 1).
+        At least one monitor must remain enabled.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="configuration" type="array"/>
+    </request>
   </interface>
 </protocol>

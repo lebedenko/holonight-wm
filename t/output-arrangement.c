@@ -7,12 +7,13 @@
 /* Inject non-atomic backend behavior without a DRM device. */
 static bool test_ok, partial;
 static int commits;
+static struct wlr_output *failed;
 
 bool
 wlr_backend_test(struct wlr_backend *backend,
 		const struct wlr_backend_output_state *states, size_t count)
 {
-	return test_ok;
+	return test_ok && (!failed || states[0].output != failed);
 }
 
 bool
@@ -21,6 +22,9 @@ wlr_backend_commit(struct wlr_backend *backend,
 {
 	commits++;
 	for (size_t i = 0; i < count; i++) {
+		if (states[i].base.committed & WLR_OUTPUT_STATE_ENABLED) {
+			states[i].output->enabled = states[i].base.enabled;
+		}
 		if (states[i].base.committed & WLR_OUTPUT_STATE_SCALE) {
 			states[i].output->scale = states[i].base.scale;
 		}
@@ -39,6 +43,7 @@ main(void)
 	g_setenv("XDG_STATE_HOME", dir, TRUE);
 	struct wlr_output a = {.name = "DP-1", .make = "A", .model = "Panel", .serial = "1"};
 	struct wlr_output b = {.name = "DP-2", .make = "A", .model = "Panel", .serial = "2"};
+	a.enabled = b.enabled = true;
 	a.width = 800;
 	a.height = 1200;
 	b.width = 1600;
@@ -80,6 +85,45 @@ main(void)
 	g_assert_cmpint(box->x, ==, 0);
 	g_assert_cmpint(box->y, ==, -50);
 	g_assert_true(arrangement_valid(&layout));
+	draft = layout;
+	draft.monitors[0].disabled = true;
+	draft.monitors[0].box = draft.monitors[1].box;
+	g_assert_true(arrangement_valid(&draft));
+	g_assert_true(arrangement_commit(NULL, &draft));
+	g_assert_false(a.enabled);
+	g_assert_true(arrangement_file(&draft, true));
+	draft.monitors[1].disabled = true;
+	g_assert_false(arrangement_valid(&draft));
+	draft = layout;
+	g_assert_true(arrangement_file(&draft, false));
+	g_assert_true(draft.monitors[0].disabled);
+	g_assert_true(arrangement_commit(NULL, &layout));
+	g_assert_true(a.enabled);
+	/* A partially committed disable and a failed panel rollback must
+	 * still leave an accessible desktop on the second connector. */
+	draft = layout;
+	draft.monitors[1].disabled = true;
+	a.name = "eDP-1";
+	a.enabled = b.enabled = false;
+	failed = &a;
+	g_assert_false(arrangement_recover(NULL, &draft));
+	g_assert_true(draft.monitors[0].disabled);
+	g_assert_true(b.enabled);
+	failed = NULL;
+	b.enabled = false;
+	draft.monitors[1].disabled = true;
+	arrangement_ensure_active(NULL, &draft);
+	g_assert_true(a.enabled);
+	g_assert_false(b.enabled);
+	a.name = "DP-1";
+	g_assert_true(arrangement_commit(NULL, &layout));
+	draft = layout;
+	draft.count = 3;
+	draft.monitors[2].box = (struct wlr_box){1600, 0, 640, 480};
+	draft.monitors[1].disabled = true;
+	g_assert_false(arrangement_valid(&draft));
+	arrangement_connect(&draft);
+	g_assert_true(arrangement_valid(&draft));
 	box->x = -1;
 	g_assert_false(arrangement_valid(&layout));
 	box->x = 0;
@@ -107,7 +151,7 @@ main(void)
 	g_assert_false(arrangement_file(&layout, false));
 	b.name = "DP-2";
 	g_autofree char *root = g_build_filename(dir, "holonight", NULL);
-	g_autofree char *path = g_build_filename(root, "outputs-v2", NULL);
+	g_autofree char *path = g_build_filename(root, "outputs-v3", NULL);
 	g_autoptr(GDir) files = g_dir_open(path, 0, NULL);
 	const char *name;
 	while ((name = g_dir_read_name(files))) {
@@ -129,11 +173,34 @@ main(void)
 	}
 	g_assert_true(arrangement_file(&layout, false));
 	g_dir_rewind(files);
+	g_autofree char *v2 = g_build_filename(root, "outputs-v2", NULL);
+	g_mkdir(v2, 0700);
+	g_autofree char *modes = g_strdup_printf(
+		"[v2]\n%s=-640;0;800;1200;0;0;\n%s=0;0;1600;900;0;0;\n[scale]\n%s=1.25\n%s=1\n",
+		ida, idb, ida, idb);
 	g_autoptr(GDir) old_files = g_dir_open(legacy, 0, NULL);
 	while ((name = g_dir_read_name(old_files))) {
 		g_autofree char *file = g_build_filename(legacy, name, NULL);
+		g_autofree char *profile = g_build_filename(v2, name, NULL);
+		g_assert_true(g_file_set_contents(profile, modes, -1, NULL));
 		g_remove(file);
 	}
+	layout.monitors[0].disabled = true;
+	g_assert_true(arrangement_file(&layout, false));
+	g_assert_false(layout.monitors[0].disabled);
+	g_assert_cmpfloat(layout.monitors[0].state.scale, ==, 1.25);
+	g_assert_null(g_dir_read_name(files));
+	g_assert_true(arrangement_file(&layout, true));
+	g_autoptr(GDir) profiles = g_dir_open(v2, 0, NULL);
+	while ((name = g_dir_read_name(profiles))) {
+		g_autofree char *file = g_build_filename(v2, name, NULL);
+		g_autofree char *saved = g_build_filename(path, name, NULL);
+		g_remove(file);
+		if (g_file_test(saved, G_FILE_TEST_EXISTS)) {
+			g_remove(saved);
+		}
+	}
+	g_rmdir(v2);
 	g_rmdir(legacy);
 	g_rmdir(path);
 	g_rmdir(root);

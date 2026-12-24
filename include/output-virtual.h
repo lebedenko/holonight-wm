@@ -2,12 +2,15 @@
 #ifndef LABWC_OUTPUT_VIRTUAL_H
 #define LABWC_OUTPUT_VIRTUAL_H
 
+#include <stdbool.h>
+
 struct server;
 struct wlr_output;
 
 void output_virtual_add(const char *output_name,
 		struct wlr_output **store_wlr_output);
 void output_virtual_remove(const char *output_name);
+bool output_virtual_is_fallback(struct wlr_output *output);
 void output_virtual_update_fallback(void);
 
 #endif

@@ -65,6 +65,7 @@ struct output *output_nearest_to_cursor(void);
 struct output *output_get_adjacent(struct output *output,
 	enum lab_edge edge, bool wrap);
 
+void output_set_layout_membership(struct output *output, bool enabled);
 bool output_is_usable(struct output *output);
 void output_update_usable_area(struct output *output);
 void output_update_all_usable_areas(bool layout_changed);

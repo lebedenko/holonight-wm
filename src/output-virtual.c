@@ -108,6 +108,12 @@ output_virtual_remove(const char *output_name)
 	}
 }
 
+bool
+output_virtual_is_fallback(struct wlr_output *output)
+{
+	return output == fallback_output;
+}
+
 void
 output_virtual_update_fallback(void)
 {

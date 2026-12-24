@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <wlr/backend.h>
+#include <wlr/util/log.h>
 #include <string.h>
 #include "output-arrangement.h"
 
@@ -11,7 +12,7 @@ arrangement_append(struct layout *layout, int index)
 {
 	int right = G_MININT, top = G_MAXINT, edge_top = G_MAXINT;
 	for (int i = 0; i < layout->count; i++) {
-		if (i == index) {
+		if (i == index || layout->monitors[i].disabled) {
 			continue;
 		}
 		struct wlr_box box = layout->monitors[i].box;
@@ -24,10 +25,10 @@ arrangement_append(struct layout *layout, int index)
 		}
 	}
 	struct wlr_box *box = &layout->monitors[index].box;
-	box->x = layout->count == 1 ? 0 : right;
-	box->y = layout->count == 1 ? 0 : top;
+	box->x = right == G_MININT ? 0 : right;
+	box->y = right == G_MININT ? 0 : top;
 	/* Prefer the desktop top unless that would leave an unreachable island. */
-	if (layout->count > 1 && top + box->height <= edge_top) {
+	if (right != G_MININT && top + box->height <= edge_top) {
 		box->y = edge_top;
 	}
 }
@@ -36,6 +37,7 @@ bool
 arrangement_valid(const struct layout *layout)
 {
 	/* Bound coordinate arithmetic, including wlroots' combined extents. */
+	uint64_t active = 0;
 	uint64_t adjacent[64] = {0};
 	for (int i = 0; i < layout->count; i++) {
 		struct wlr_box a = layout->monitors[i].box;
@@ -43,7 +45,14 @@ arrangement_valid(const struct layout *layout)
 				|| a.y > 1000000 || a.width <= 0 || a.height <= 0) {
 			return false;
 		}
+		if (layout->monitors[i].disabled) {
+			continue;
+		}
+		active |= UINT64_C(1) << i;
 		for (int j = 0; j < i; j++) {
+			if (layout->monitors[j].disabled) {
+				continue;
+			}
 			struct wlr_box b = layout->monitors[j].box;
 			int x = MIN(a.x + a.width, b.x + b.width) - MAX(a.x, b.x);
 			int y = MIN(a.y + a.height, b.y + b.height) - MAX(a.y, b.y);
@@ -56,7 +65,7 @@ arrangement_valid(const struct layout *layout)
 			}
 		}
 	}
-	uint64_t reached = 1, last;
+	uint64_t reached = active & -active, last;
 	do {
 		last = reached;
 		for (int i = 0; i < layout->count; i++) {
@@ -65,7 +74,7 @@ arrangement_valid(const struct layout *layout)
 			}
 		}
 	} while (last != reached);
-	return layout->count && reached == (UINT64_MAX >> (64 - layout->count));
+	return active && reached == active;
 }
 
 static bool
@@ -104,8 +113,13 @@ static bool restore_mode(struct monitor *m, int w, int h, int refresh, int fixed
 
 /* One atomic file per combination, independent of discovery order. */
 bool
-arrangement_file(struct layout *layout, bool save)
+arrangement_file(struct layout *destination, bool save)
 {
+	struct layout candidate = *destination;
+	struct layout *layout = &candidate;
+	if (save && !arrangement_valid(layout)) {
+		return false;
+	}
 	g_auto(GStrv) keys = g_new0(char *, layout->count + 1);
 	for (int i = 0; i < layout->count; i++) {
 		keys[i] = arrangement_identity(layout, layout->monitors[i].output);
@@ -118,22 +132,25 @@ arrangement_file(struct layout *layout, bool save)
 	}
 	g_autofree char *joined = g_strjoinv("", keys);
 	g_autofree char *key = g_compute_checksum_for_string(G_CHECKSUM_SHA256, joined, -1);
-	g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "holonight", "outputs-v2", NULL);
+	g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "holonight", "outputs-v3", NULL);
 	g_autofree char *path = g_build_filename(dir, key, NULL);
 	g_autoptr(GKeyFile) file = g_key_file_new();
-	bool legacy = false;
+	int version = 3;
 	if (!save) {
-		g_autoptr(GError) error = NULL;
-		if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, &error)) {
+		const char *directories[] = {NULL, "outputs-v1", "outputs-v2", "outputs-v3"};
+		for (; version; --version) {
+			g_autofree char *profile = g_build_filename(g_get_user_state_dir(),
+				"holonight", directories[version], key, NULL);
+			g_autoptr(GError) error = NULL;
+			if (g_key_file_load_from_file(file, profile, G_KEY_FILE_NONE, &error)) {
+				break;
+			}
 			if (!g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
 				return false;
 			}
-			g_autofree char *old = g_build_filename(g_get_user_state_dir(),
-				"holonight", "outputs-v1", key, NULL);
-			if (!g_key_file_load_from_file(file, old, G_KEY_FILE_NONE, NULL)) {
-				return false;
-			}
-			legacy = true;
+		}
+		if (!version) {
+			return false;
 		}
 	}
 	for (int i = 0; i < layout->count; i++) {
@@ -142,17 +159,19 @@ arrangement_file(struct layout *layout, bool save)
 		struct display_state *state = &m->state;
 		if (save) {
 			int values[] = {m->box.x, m->box.y, state->width, state->height,
-				state->refresh, !!state->mode};
-			g_key_file_set_integer_list(file, "v2", id, values, G_N_ELEMENTS(values));
+				state->refresh, !!state->mode, !m->disabled};
+			g_key_file_set_integer_list(file, "v3", id, values, G_N_ELEMENTS(values));
 			g_key_file_set_double(file, "scale", id, state->scale);
 		} else {
 			gsize n = 0;
 			g_autofree int *v = g_key_file_get_integer_list(file,
-				legacy ? "v1" : "v2", id, &n, NULL);
-			if (!v || n != (legacy ? 4 : 6)) {
+				version == 1 ? "v1" : version == 2 ? "v2" : "v3", id, &n, NULL);
+			if (!v || n != (version == 1 ? 4 : version == 2 ? 6 : 7)
+					|| (version == 3 && v[6] != 0 && v[6] != 1)) {
 				return false;
 			}
-			if (legacy) {
+			m->disabled = version == 3 && !v[6];
+			if (version == 1) {
 				if (v[2] != m->box.width || v[3] != m->box.height) {
 					return false;
 				}
@@ -167,7 +186,11 @@ arrangement_file(struct layout *layout, bool save)
 		}
 	}
 	if (!save) {
-		return arrangement_valid(layout);
+		if (!arrangement_valid(layout)) {
+			return false;
+		}
+		*destination = candidate;
+		return true;
 	}
 	g_autofree char *data = g_key_file_to_data(file, NULL, NULL);
 	return !g_mkdir_with_parents(dir, 0700)
@@ -212,6 +235,9 @@ monitor_read(struct monitor *m)
 bool
 monitor_matches(const struct monitor *m)
 {
+	if (m->disabled) {
+		return !m->output->enabled;
+	}
 	struct monitor actual = {.output = m->output};
 	monitor_read(&actual);
 	const struct display_state *s = &m->state, *a = &actual.state;
@@ -284,6 +310,13 @@ arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 		struct wlr_output_state *state = &states[i].base;
 		const struct display_state *s = &m->state;
 		wlr_output_state_init(state);
+		if (o->enabled == m->disabled) {
+			wlr_output_state_set_enabled(state, !m->disabled);
+			changed = true;
+		}
+		if (m->disabled) {
+			continue;
+		}
 		if (o->scale != s->scale) {
 			wlr_output_state_set_scale(state, s->scale);
 		}
@@ -292,10 +325,10 @@ arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 			if (!mode || mode->width != s->width || mode->height != s->height
 					|| mode->refresh != s->refresh) {
 				valid = false;
-			} else if (mode != o->current_mode) {
+			} else if (!o->enabled || mode != o->current_mode) {
 				wlr_output_state_set_mode(state, mode);
 			}
-		} else if (o->current_mode || o->width != s->width
+		} else if (!o->enabled || o->current_mode || o->width != s->width
 				|| o->height != s->height || o->refresh != s->refresh) {
 			wlr_output_state_set_custom_mode(state, s->width, s->height, s->refresh);
 		}
@@ -305,7 +338,103 @@ arrangement_commit(struct wlr_backend *backend, const struct layout *layout)
 		&& wlr_backend_commit(backend, states, layout->count)));
 	for (int i = 0; i < layout->count; i++) {
 		wlr_output_state_finish(&states[i].base);
-		ok &= monitor_matches(&layout->monitors[i]);
+		ok &= states[i].output->enabled != layout->monitors[i].disabled
+			&& monitor_matches(&layout->monitors[i]);
 	}
 	return ok;
+}
+
+void
+arrangement_connect(struct layout *layout)
+{
+	if (arrangement_valid(layout)) {
+		return;
+	}
+	int x = 0;
+	for (int i = 0; i < layout->count; i++) {
+		if (layout->monitors[i].disabled) {
+			continue;
+		}
+		struct wlr_box *box = &layout->monitors[i].box;
+		box->x = x;
+		box->y = 0;
+		x += box->width;
+	}
+}
+
+/* A disconnected display may have been the only enabled head.
+ * Never save emergency choices over the confirmed profile. */
+void
+arrangement_ensure_active(struct wlr_backend *backend, struct layout *layout)
+{
+	for (int i = 0; i < layout->count; i++) {
+		if (!layout->monitors[i].disabled) {
+			return;
+		}
+	}
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < layout->count; i++) {
+			struct monitor *m = &layout->monitors[i];
+			const char *name = m->output->name;
+			bool panel = g_str_has_prefix(name, "eDP-") || g_str_has_prefix(name, "LVDS-")
+				|| g_str_has_prefix(name, "DSI-");
+			if (panel != (pass == 0)) {
+				continue;
+			}
+			struct layout single = {1, {*m}};
+			struct monitor *candidate = &single.monitors[0];
+			candidate->disabled = false;
+			if (arrangement_commit(backend, &single)) {
+				*m = *candidate;
+				return;
+			}
+			struct wlr_output_mode *mode;
+			int id = 0;
+			wl_list_for_each(mode, &m->output->modes, link) {
+				if (monitor_configure(candidate, ++id, 120) && arrangement_commit(backend, &single)) {
+					*m = *candidate;
+					return;
+				}
+			}
+		}
+	}
+}
+
+bool
+arrangement_recover(struct wlr_backend *backend, struct layout *layout)
+{
+	arrangement_ensure_active(backend, layout);
+	if (arrangement_commit(backend, layout)) {
+		return true;
+	}
+	/* A partial backend commit may leave some displays at their new
+	 * modes. Keep working timings and retry failed heads individually. */
+	wlr_log(WLR_ERROR, "Output rollback failed, recovering active outputs");
+	for (int i = 0; i < layout->count; i++) {
+		struct monitor *m = &layout->monitors[i];
+		if (!monitor_matches(m) || m->disabled == m->output->enabled) {
+			struct layout single = {1, {*m}};
+			if (!arrangement_commit(backend, &single) && !m->disabled) {
+				/* Prefer a known supported timing if the captured mode
+				 * disappeared or cannot be set on its own. */
+				struct monitor *candidate = &single.monitors[0];
+				struct wlr_output_mode *mode;
+				int index = 0;
+				wl_list_for_each(mode, &m->output->modes, link) {
+					index++;
+					if (mode->preferred && monitor_configure(candidate, index, 120)
+							&& arrangement_commit(backend, &single)) {
+						break;
+					}
+				}
+			}
+			m->disabled = !m->output->enabled;
+			if (!m->disabled) {
+				monitor_read(m);
+			}
+		}
+	}
+	arrangement_ensure_active(backend, layout);
+	arrangement_connect(layout);
+	return false;
 }
