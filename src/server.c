@@ -62,6 +62,7 @@
 #include "desktop-entry.h"
 #include "idle.h"
 #include "input/keyboard.h"
+#include "keyboard-layout.h"
 #include "labwc.h"
 #include "foreign-toplevel/membership.h"
 #include "output-layout.h"
@@ -341,7 +342,8 @@ server_global_filter(const struct wl_client *client, const struct wl_global *glo
 #endif
 
 	uint32_t iface_id = parse_privileged_interface(iface->name);
-	if (!strcmp(iface->name, "holonight_output_layout_v1")) {
+	if (!strcmp(iface->name, "holonight_output_layout_v1")
+			|| !strcmp(iface->name, "holonight_keyboard_layout_v1")) {
 		iface_id = parse_privileged_interface("zwlr_output_manager_v1");
 		if (!iface_id) {
 			return false;
@@ -825,6 +827,7 @@ server_init(void)
 		wlr_foreign_toplevel_manager_v1_create(server.wl_display);
 	membership_init();
 	output_layout_init();
+	keyboard_layout_init();
 
 	server.foreign_toplevel_list =
 		wlr_ext_foreign_toplevel_list_v1_create(

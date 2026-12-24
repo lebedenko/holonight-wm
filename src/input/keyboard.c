@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _POSIX_C_SOURCE 200809L
 #include "input/keyboard.h"
+#include "keyboard-layout.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <wlr/config.h>
@@ -101,7 +102,7 @@ broadcast_modifiers_to_unfocused_clients(struct wlr_seat *wlr_seat,
 		const struct wlr_keyboard_modifiers *modifiers)
 {
 	/* Prevent overwriting the group modifier by a virtual keyboard */
-	if (keyboard->is_virtual) {
+	if (keyboard && keyboard->is_virtual) {
 		return;
 	}
 
@@ -138,6 +139,9 @@ handle_modifiers(struct wl_listener *listener, void *data)
 	struct keyboard *keyboard = wl_container_of(listener, keyboard, modifiers);
 	struct seat *seat = keyboard->base.seat;
 	struct wlr_keyboard *wlr_keyboard = keyboard->wlr_keyboard;
+	if (!keyboard->is_virtual) {
+		keyboard_layout_changed(wlr_keyboard->modifiers.group);
+	}
 
 	key_state_indicator_update(seat);
 
@@ -719,8 +723,7 @@ keyboard_update_layout(struct seat *seat, xkb_layout_index_t layout)
 		break;
 	}
 	if (!kb) {
-		wlr_log(WLR_INFO, "Restoring kb layout failed: no physical keyboard found");
-		return;
+		kb = &seat->keyboard_group->keyboard;
 	}
 	if (kb->modifiers.group == layout) {
 		return;
@@ -732,28 +735,14 @@ keyboard_update_layout(struct seat *seat, xkb_layout_index_t layout)
 		kb->modifiers.latched, kb->modifiers.locked, layout);
 }
 
-static void
-reset_window_keyboard_layout_groups(void)
+void
+keyboard_publish_modifiers(void)
 {
-	if (!rc.kb_layout_per_window) {
-		return;
-	}
-
-	/*
-	 * Technically it would be possible to reconcile previous group indices
-	 * to new group ones if particular layouts exist in both old and new,
-	 * but let's keep it simple for now and just reset them all.
-	 */
-	struct view *view;
-	for_each_view(view, &server.views, LAB_VIEW_CRITERIA_NONE) {
-		view->keyboard_layout = 0;
-	}
-
-	struct view *active_view = server.active_view;
-	if (!active_view) {
-		return;
-	}
-	keyboard_update_layout(&server.seat, active_view->keyboard_layout);
+	struct wlr_seat *seat = server.seat.wlr_seat;
+	struct wlr_keyboard *kb = &server.seat.keyboard_group->keyboard;
+	wlr_seat_set_keyboard(seat, kb);
+	wlr_seat_keyboard_notify_modifiers(seat, &kb->modifiers);
+	broadcast_modifiers_to_unfocused_clients(seat, NULL, &kb->modifiers);
 }
 
 /*
@@ -786,7 +775,6 @@ set_layout(struct wlr_keyboard *kb)
 	if (keymap && !layout_empty) {
 		if (!wlr_keyboard_keymaps_match(kb->keymap, keymap)) {
 			wlr_keyboard_set_keymap(kb, keymap);
-			reset_window_keyboard_layout_groups();
 		}
 		xkb_keymap_unref(keymap);
 	} else {
@@ -805,7 +793,7 @@ set_layout(struct wlr_keyboard *kb)
 void
 keyboard_configure(struct seat *seat, struct wlr_keyboard *kb, bool is_virtual)
 {
-	if (!is_virtual) {
+	if (!is_virtual && !kb->keymap) {
 		set_layout(kb);
 	}
 	wlr_keyboard_set_repeat_info(kb, rc.repeat_rate, rc.repeat_delay);
@@ -838,6 +826,7 @@ keyboard_group_finish(struct seat *seat)
 	 * free
 	 */
 	if (seat->keyboard_group) {
+		keyboard_layout_finish();
 		wlr_keyboard_group_destroy(seat->keyboard_group);
 		seat->keyboard_group = NULL;
 	}

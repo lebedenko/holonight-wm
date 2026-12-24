@@ -3,7 +3,6 @@
 #include <assert.h>
 #include <strings.h>
 #include <wlr/types/wlr_cursor.h>
-#include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_security_context_v1.h>
@@ -18,7 +17,7 @@
 #include "config/rcxml.h"
 #include "cycle.h"
 #include "foreign-toplevel/foreign.h"
-#include "input/keyboard.h"
+#include "keyboard-layout.h"
 #include "labwc.h"
 #include "foreign-toplevel/membership.h"
 #include "menu/menu.h"
@@ -471,16 +470,6 @@ view_set_activated(struct view *view, bool activated)
 
 	wl_signal_emit_mutable(&view->events.activated, &activated);
 
-	if (rc.kb_layout_per_window) {
-		if (!activated) {
-			/* Store configured keyboard layout per view */
-			view->keyboard_layout =
-				server.seat.keyboard_group->keyboard.modifiers.group;
-		} else {
-			/* Switch to previously stored keyboard layout */
-			keyboard_update_layout(&server.seat, view->keyboard_layout);
-		}
-	}
 	output_set_has_fullscreen_view(view->output, view->fullscreen);
 }
 
@@ -2323,6 +2312,7 @@ view_set_app_id(struct view *view, const char *app_id)
 		return;
 	}
 	xstrdup_replace(view->app_id, app_id);
+	keyboard_layout_identity(view);
 
 	wl_signal_emit_mutable(&view->events.new_app_id, NULL);
 }
@@ -2491,6 +2481,7 @@ view_init(struct view *view)
 
 	view->title = xstrdup("");
 	view->app_id = xstrdup("");
+	view->keyboard_layout = XKB_LAYOUT_INVALID;
 
 	view->capture.scene = wlr_scene_create();
 	view->capture.scene->restack_xwayland_surfaces = false;

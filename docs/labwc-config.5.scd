@@ -799,9 +799,10 @@ References:
 	When recognizing a new keyboard enable or disable Num Lock.
 	Default is unset.
 
-*<keyboard layoutScope="">* [global|window]
-	Stores the keyboard layout either globally or per window and restores
-	it when switching back to the window. Default is global.
+*<keyboard layoutScope="">* [global|application|window]
+	Stores the layout globally (the default), per application for the
+	session or per window. HoloNight Desktop uses this setting until you
+	save keyboard layouts in Settings.
 
 *<keyboard><keybind key="" layoutDependent="" onRelease="" allowWhenLocked=""
 overrideInhibition="">*

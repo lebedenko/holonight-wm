@@ -235,3 +235,11 @@ test('output-arrangement', executable(
   dependencies: [glib, wlroots, wayland_server],
   build_by_default: false,
 ))
+
+test('keyboard-config', executable(
+  'test_keyboard_config',
+  't/keyboard-config.c', 'src/keyboard-config.c',
+  include_directories: labwc_inc,
+  dependencies: [glib, xkbcommon],
+  build_by_default: false,
+))

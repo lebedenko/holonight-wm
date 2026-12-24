@@ -5,6 +5,7 @@
 #include <wlr/config.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -25,6 +26,7 @@
 #include "input/tablet-pad.h"
 #include "input/input.h"
 #include "input/keyboard.h"
+#include "keyboard-layout.h"
 #include "input/key-state.h"
 #include "labwc.h"
 #include "output.h"
@@ -491,6 +493,11 @@ new_keyboard(struct seat *seat, struct wlr_input_device *device, bool is_virtual
 		/* key repeat information is usually synchronized via the keyboard group */
 		wlr_keyboard_set_repeat_info(kb, rc.repeat_rate, rc.repeat_delay);
 	} else {
+		struct wlr_keyboard_modifiers mods = seat->keyboard_group->keyboard.modifiers;
+		if (wl_list_empty(&seat->keyboard_group->devices)) {
+			mods.locked |= kb->modifiers.locked;
+		}
+		wlr_keyboard_notify_modifiers(kb, mods.depressed, mods.latched, mods.locked, mods.group);
 		wlr_keyboard_group_add_keyboard(seat->keyboard_group, kb);
 	}
 
@@ -685,6 +692,7 @@ handle_focus_change(struct wl_listener *listener, void *data)
 		}
 		server.active_view = view;
 	}
+	keyboard_layout_focus(view);
 }
 
 void
@@ -796,6 +804,7 @@ seat_reconfigure(void)
 	cursor_reload(seat);
 	overlay_finish(seat);
 	keyboard_reset_current_keybind();
+	keyboard_layout_reload();
 	wl_list_for_each(input, &seat->inputs, link) {
 		switch (input->wlr_input_device->type) {
 		case WLR_INPUT_DEVICE_KEYBOARD:

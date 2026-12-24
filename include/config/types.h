@@ -2,6 +2,8 @@
 #ifndef LABWC_CONFIG_TYPES_H
 #define LABWC_CONFIG_TYPES_H
 
+enum keyboard_scope { KB_GLOBAL, KB_APPLICATION, KB_WINDOW };
+
 /*
  * Shared (basic) types related to user configuration.
  *

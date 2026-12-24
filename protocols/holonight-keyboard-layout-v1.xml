@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="holonight_keyboard_layout_v1">
+  <interface name="holonight_keyboard_layout_v1" version="2">
+    <description summary="desktop keyboard preferences">
+      Ordered comma-separated XKB names and equally sized variants (including
+      empty fields). Default is a zero-based index. Scope is global, application
+      or window. A snapshot follows bind and precedes each successful apply result.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="apply">
+      <arg name="generation" type="uint"/>
+      <arg name="layouts" type="string"/>
+      <arg name="variants" type="string"/>
+      <arg name="initial" type="uint"/>
+      <arg name="shortcut" type="string"/>
+      <arg name="scope" type="string"/>
+    </request>
+    <event name="snapshot">
+      <arg name="generation" type="uint"/>
+      <arg name="layouts" type="string"/>
+      <arg name="variants" type="string"/>
+      <arg name="initial" type="uint"/>
+      <arg name="shortcut" type="string"/>
+      <arg name="scope" type="string"/>
+    </event>
+    <enum name="status">
+      <entry name="success" value="0"/>
+      <entry name="invalid" value="1"/>
+      <entry name="persistence" value="2"/>
+      <entry name="stale" value="3"/>
+      <entry name="denied" value="4"/>
+      <entry name="failed" value="5"/>
+    </enum>
+    <event name="result"><arg name="status" type="uint" enum="status"/></event>
+    <request name="select_layout" since="2">
+      <description summary="select a group for the active context">
+        Switch without modifying the configuration or generation. The XKB
+        group name guards against a replacement map on another connection.
+        The result event acknowledges the request.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="index" type="uint"/>
+      <arg name="name" type="string"/>
+    </request>
+  </interface>
+</protocol>
