@@ -20,6 +20,14 @@ updates. Roll back the captured state on preview interruption. Retry failed
 heads individually and prefer eDP, LVDS or DSI if no enabled monitor survives.
 The virtual fallback remains labwc's responsibility.
 
+When a single newly enabled monitor disappears during preview, allow up to
+three seconds for its connection to return within the original 15 seconds.
+The remaining monitors must still provide a usable, unchanged preview.
+Block Keep during the gap. Resume once for the same identity and compatible
+modes, restoring the preview geometry and binding rollback to the new output.
+Other topology changes, including loss of the only active monitor, still
+interrupt the preview immediately.
+
 Only Keep atomically replaces the complete set's file in outputs-v3. The v3
 list adds an enabled bit to the [M9 record](display-modes.md). An absent file
 permits lookup in outputs-v2 then outputs-v1 with all monitors active. Reject

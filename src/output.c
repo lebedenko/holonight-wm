@@ -778,7 +778,12 @@ handle_new_output(struct wl_listener *listener, void *data)
 	 * might need tweaking if wlroots adds other output backends.
 	 */
 	if (rc.auto_enable_outputs || !wlr_output_is_drm(wlr_output)) {
+		/* A reconnect during preview may require a second modeset. Wait
+		 * for the initial scene commit to finish before syncing below. */
+		bool preview = output_layout_busy();
+		server.pending_output_layout_change += preview;
 		configure_new_output(output);
+		server.pending_output_layout_change -= preview;
 	}
 
 	do_output_layout_change();

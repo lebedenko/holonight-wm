@@ -19,6 +19,15 @@ static struct wl_list resources;
 static struct wl_event_source *timer;
 static uint32_t generation = 1;
 
+/* A sleeping DisplayPort monitor can briefly drop its connection while
+ * waking. Never retain the destroyed wlr_output across the gap. */
+static struct {
+	char *identity;
+	int index;
+	struct monitor before, preview;
+	struct wl_event_source *timer;
+} wake;
+
 static void
 send_snapshot(struct wl_resource *resource)
 {
@@ -124,12 +133,24 @@ send_result(struct wl_resource *r, uint32_t status)
 	holonight_output_layout_v1_send_result(r, status);
 }
 
+static struct wl_event_source *discovery;
+static void restore_profile(void *data);
+
 static void
 finish(uint32_t status)
 {
 	if (status) {
 		send_result(owner, status);
 	}
+	if (wake.timer) {
+		wl_event_source_remove(wake.timer);
+		wake.timer = NULL;
+		/* Resolve the surviving set if the monitor stayed disconnected. */
+		if (!discovery) {
+			discovery = wl_event_loop_add_idle(server.wl_event_loop, restore_profile, NULL);
+		}
+	}
+	g_clear_pointer(&wake.identity, g_free);
 	wl_event_source_remove(timer);
 	timer = NULL;
 	owner = NULL;
@@ -167,8 +188,6 @@ timeout(void *data)
 	return 0;
 }
 
-static struct wl_event_source *discovery;
-
 static void
 restore_profile(void *data)
 {
@@ -182,6 +201,90 @@ restore_profile(void *data)
 		apply(saved);
 		do_output_layout_change();
 	}
+}
+
+/* Only tolerate loss of the newly enabled monitor. Other outputs must
+ * still have their preview geometry, timings and layout membership. */
+static bool
+handle_wake(struct layout *next)
+{
+	bool returning = wake.timer != NULL;
+	if (next->count != current.count + (returning ? 1 : -1)) {
+		return false;
+	}
+	struct layout baseline = {.count = next->count};
+	int added = -1;
+	for (int i = 0; i < next->count; i++) {
+		struct monitor *m = &next->monitors[i];
+		int j = 0;
+		while (j < current.count && current.monitors[j].output != m->output) {
+			j++;
+		}
+		if (j == current.count) {
+			if (!returning || added >= 0) {
+				return false;
+			}
+			added = i;
+			continue;
+		}
+		struct monitor *old = &current.monitors[j];
+		if ((!returning && j == wake.index) || old->disabled != m->disabled
+				|| !wlr_box_equal(&old->box, &m->box) || !monitor_matches(old)) {
+			return false;
+		}
+		baseline.monitors[i] = previous.monitors[j];
+	}
+	if (!returning) {
+		if (!arrangement_valid(next) || !arrangement_valid(&baseline)) {
+			return false;
+		}
+		struct wl_event_source *grace = wl_event_loop_add_timer(server.wl_event_loop, timeout, NULL);
+		if (!grace || wl_event_source_timer_update(grace, 3000)) {
+			if (grace) {
+				wl_event_source_remove(grace);
+			}
+			return false;
+		}
+		wake.timer = grace;
+		wake.preview = current.monitors[wake.index];
+		wake.before = previous.monitors[wake.index];
+		wake.preview.output = wake.before.output = NULL;
+		previous = baseline;
+		apply(*next);
+		return true;
+	}
+
+	if (added < 0) {
+		return false;
+	}
+	struct monitor *m = &next->monitors[added];
+	g_autofree char *identity = arrangement_identity(next, m->output);
+	if (strcmp(identity, wake.identity) || m->state.transform != wake.preview.state.transform
+			|| m->state.modes_hash != wake.preview.state.modes_hash
+			|| (!wake.preview.state.mode && (m->state.mode
+				|| m->state.width != wake.preview.state.width
+				|| m->state.height != wake.preview.state.height
+				|| m->state.refresh != wake.preview.state.refresh))) {
+		return false;
+	}
+
+	/* Rebind both snapshots to the replacement output. Discovery order
+	 * can change, and the backend may start at a different scale. */
+	struct wlr_output *replacement = m->output;
+	*m = wake.preview;
+	m->output = replacement;
+	baseline.monitors[added] = wake.before;
+	baseline.monitors[added].output = replacement;
+	previous = baseline;
+	wl_event_source_remove(wake.timer);
+	wake.timer = NULL;
+	g_clear_pointer(&wake.identity, g_free);
+	if (!commit(next)) {
+		rollback(HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_HARDWARE_FAILED);
+	} else {
+		apply(*next);
+	}
+	return true;
 }
 
 void
@@ -242,6 +345,9 @@ output_layout_sync(void)
 		moved |= a.box.x != b.box.x || a.box.y != b.box.y;
 	}
 	if (!topology && !resized && !moved) {
+		return;
+	}
+	if (owner && topology && wake.identity && handle_wake(&next)) {
 		return;
 	}
 	bool interrupted = owner != NULL;
@@ -342,6 +448,17 @@ start_preview(struct wl_client *client, struct wl_resource *r, uint32_t serial,
 		rollback(HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_HARDWARE_FAILED);
 		return;
 	}
+	for (int i = 0; i < draft.count; i++) {
+		if (previous.monitors[i].disabled && !draft.monitors[i].disabled) {
+			if (wake.identity) {
+				/* Multiple new outputs use normal hotplug cancellation. */
+				g_clear_pointer(&wake.identity, g_free);
+				break;
+			}
+			wake.index = i;
+			wake.identity = arrangement_identity(&draft, draft.monitors[i].output);
+		}
+	}
 	send_result(r, HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_PREVIEWING);
 	apply(draft);
 	do_output_layout_change();
@@ -376,7 +493,7 @@ static void
 confirm(struct wl_client *client, struct wl_resource *r, uint32_t serial)
 {
 	output_layout_sync();
-	if (owner != r || !allowed(client, serial)) {
+	if (owner != r || wake.timer || !allowed(client, serial)) {
 		holonight_output_layout_v1_send_result(r, HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_REJECTED);
 	} else if (arrangement_file(&current, true)) {
 		finish(HOLONIGHT_OUTPUT_LAYOUT_V1_STATUS_CONFIRMED);
