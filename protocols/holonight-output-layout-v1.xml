@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="holonight_output_layout_v1">
-  <interface name="holonight_output_layout_v1" version="2">
-    <description summary="position-only desktop output transactions">
+  <interface name="holonight_output_layout_v1" version="3">
+    <description summary="desktop output transactions">
       Each done completes a replacement list of outputs in logical coordinates.
       Preview submits exactly one native signed int32 x,y pair per output in
       that order. Only the requesting resource can finish a preview. Use the
@@ -35,6 +35,8 @@
       <entry name="reverted" value="3"/>
       <entry name="cancelled" value="4"/>
       <entry name="save_failed" value="5"/>
+      <entry name="hardware_failed" value="6" since="3"/>
+      <entry name="degraded" value="7" since="3"/>
     </enum>
     <event name="result"><arg name="status" type="uint" enum="status"/></event>
     <request name="get_pointer_output" since="2">
@@ -45,6 +47,40 @@
     </request>
     <event name="pointer_output" since="2">
       <arg name="connector" type="string" summary="empty if unavailable"/>
+    </event>
+    <request name="configure" since="3">
+      <description summary="preview complete active output configuration">
+        One native int32 x,y,mode,scale tuple per output in snapshot order.
+        Mode IDs start at one per output and expire at done of the next
+        generation. Zero preserves the current mode (including custom).
+        Scale is in 120ths, 120 through 360, or zero to preserve exactly.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="configuration" type="array"/>
+    </request>
+    <event name="mode" since="3">
+      <description summary="advertised mode of preceding output"/>
+      <arg name="id" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh_mhz" type="int"/>
+      <arg name="preferred" type="uint"/>
+    </event>
+    <event name="configuration" since="3">
+      <description summary="current state of preceding output">
+        Follows its mode list. Mode zero means a custom or unlisted mode.
+        Scale is a locale-independent decimal for lossless float round trips.
+      </description>
+      <arg name="identity" type="string"/>
+      <arg name="mode_id" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="refresh_mhz" type="int"/>
+      <arg name="scale" type="string"/>
+      <arg name="transform" type="uint"/>
+    </event>
+    <event name="ownership" since="3">
+      <arg name="owned" type="uint"/>
     </event>
   </interface>
 </protocol>

@@ -26,6 +26,7 @@ struct output {
 	struct wl_listener destroy;
 	struct wl_listener frame;
 	struct wl_listener request_state;
+	struct wl_listener layout_commit;
 
 	/*
 	 * Unique power-of-two ID used in bitsets such as view->outputs.

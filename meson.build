@@ -232,6 +232,6 @@ test('output-arrangement', executable(
   'test_output_arrangement',
   't/output-arrangement.c', 'src/output-arrangement.c',
   include_directories: labwc_inc,
-  dependencies: [glib, wlroots],
+  dependencies: [glib, wlroots, wayland_server],
   build_by_default: false,
 ))

@@ -3,9 +3,18 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/box.h>
 
+struct display_state {
+	int width, height, refresh;
+	int mode; /* 1-based list index, zero for custom */
+	float scale;
+	enum wl_output_transform transform;
+	uint64_t modes_hash;
+};
+
 struct monitor {
 	struct wlr_output *output;
 	struct wlr_box box;
+	struct display_state state;
 };
 
 struct layout {
@@ -16,3 +25,10 @@ struct layout {
 bool arrangement_valid(const struct layout *layout);
 bool arrangement_file(struct layout *layout, bool save);
 void arrangement_append(struct layout *layout, int index);
+
+char *arrangement_identity(const struct layout *layout, struct wlr_output *output);
+void monitor_read(struct monitor *monitor);
+bool monitor_configure(struct monitor *monitor, int mode, int scale120);
+bool monitor_matches(const struct monitor *monitor);
+struct wlr_backend;
+bool arrangement_commit(struct wlr_backend *backend, const struct layout *layout);

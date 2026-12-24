@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _POSIX_C_SOURCE 200809L
 #include "session-lock.h"
+#include "output-layout.h"
 #include <assert.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_scene.h>
@@ -324,6 +325,7 @@ handle_new_session_lock(struct wl_listener *listener, void *data)
 	}
 	assert(wl_list_empty(&manager->lock_outputs));
 
+	output_layout_cancel();
 	/* Remember the focused view to restore it on unlock */
 	manager->last_active_view = server.active_view;
 	seat_focus_surface(&server.seat, NULL);

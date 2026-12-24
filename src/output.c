@@ -312,6 +312,7 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&output->frame.link);
 	wl_list_remove(&output->destroy.link);
 	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->layout_commit.link);
 	seat_output_layout_changed(seat);
 
 	for (size_t i = 0; i < ARRAY_SIZE(output->layer_tree); i++) {
@@ -356,6 +357,16 @@ handle_output_destroy(struct wl_listener *listener, void *data)
 	}
 
 	free(output);
+}
+
+static void
+handle_layout_commit(struct wl_listener *listener, void *data)
+{
+	const struct wlr_output_event_commit *event = data;
+	if (event->state->committed & (WLR_OUTPUT_STATE_MODE
+			| WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM)) {
+		do_output_layout_change();
+	}
 }
 
 static void
@@ -712,6 +723,8 @@ handle_new_output(struct wl_listener *listener, void *data)
 	output->frame.notify = handle_output_frame;
 	wl_signal_add(&wlr_output->events.frame, &output->frame);
 
+	output->layout_commit.notify = handle_layout_commit;
+	wl_signal_add(&wlr_output->events.commit, &output->layout_commit);
 	output->request_state.notify = handle_output_request_state;
 	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
 
@@ -1013,7 +1026,7 @@ handle_output_manager_apply(struct wl_listener *listener, void *data)
 {
 	struct wlr_output_configuration_v1 *config = data;
 
-	bool config_is_good = verify_output_config_v1(config);
+	bool config_is_good = !output_layout_busy() && verify_output_config_v1(config);
 
 	if (config_is_good && output_config_apply(config)) {
 		wlr_output_configuration_v1_send_succeeded(config);
@@ -1021,15 +1034,6 @@ handle_output_manager_apply(struct wl_listener *listener, void *data)
 		wlr_output_configuration_v1_send_failed(config);
 	}
 	wlr_output_configuration_v1_destroy(config);
-	struct output *output;
-	wl_list_for_each(output, &server.outputs, link) {
-		wlr_xcursor_manager_load(server.seat.xcursor_manager,
-			output->wlr_output->scale);
-	}
-
-	/* Re-set cursor image in case scale changed */
-	cursor_update_focus();
-	cursor_update_image(&server.seat);
 }
 
 /*
@@ -1080,6 +1084,15 @@ do_output_layout_change(void)
 			wlr_log(WLR_ERROR,
 				"wlr_output_manager_v1_set_configuration()");
 		}
+		struct output *output;
+		wl_list_for_each(output, &server.outputs, link) {
+			wlr_xcursor_manager_load(server.seat.xcursor_manager,
+				output->wlr_output->scale);
+		}
+
+		/* Re-set cursor image in case scale changed */
+		cursor_update_focus();
+		cursor_update_image(&server.seat);
 		output_update_for_layout_change();
 		seat_output_layout_changed(&server.seat);
 	}
